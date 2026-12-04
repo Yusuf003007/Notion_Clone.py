@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Derleme ciktisi
+build/
+dist/
+cikti/
+/*.spec
+
+# Calisma verisi: kullanici notlari ve pencere profili
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+webview/
+calisiyor.json
+pencere.json
+
+# Gizli bilgiler
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.cer
+
+# Yerel analiz ve notlar
+analiz/
+*.node
+GUVENLIK_DENETIM.txt
+
+# Editor ve isletim sistemi
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

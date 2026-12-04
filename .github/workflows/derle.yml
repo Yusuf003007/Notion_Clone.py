@@ -1,0 +1,86 @@
+name: Derleme
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  derle:
+    name: ${{ matrix.ad }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ad: Windows
+            os: windows-latest
+          - ad: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Bagimliliklari kur
+        run: python -m pip install -r requirements-derleme.txt
+
+      - name: Surumu oku
+        shell: bash
+        run: echo "SURUM=$(python -c 'import app; print(app.__version__)')" >> "$GITHUB_ENV"
+
+      - name: Duman testi (kaynak)
+        run: python paketleme/duman_testi.py
+
+      - name: Derle
+        run: python -m PyInstaller --noconfirm --clean paketleme/potion.spec
+
+      - name: Duman testi ve paket (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python paketleme/duman_testi.py dist/Potion.exe
+          mkdir -p cikti
+          cp dist/Potion.exe "cikti/Potion-${SURUM}-windows-x64.exe"
+
+      - name: Duman testi ve paket (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          python paketleme/duman_testi.py dist/Potion.app/Contents/MacOS/Potion
+          mkdir -p cikti
+          ditto -c -k --keepParent dist/Potion.app "cikti/Potion-${SURUM}-macos-arm64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Potion-${{ matrix.ad }}
+          path: cikti/*
+          if-no-files-found: error
+
+  yayinla:
+    name: Surum yayinla
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: derle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: cikti
+          merge-multiple: true
+
+      - name: GitHub Releases'e yukle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" cikti/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Potion $GITHUB_REF_NAME" \
+            --generate-notes
