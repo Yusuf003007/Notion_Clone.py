@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# macOS'ta dist/Potion.app, Linux'ta dist/Potion uretir.
+# Produces dist/Potion.app on macOS and dist/Potion on Linux.
 set -euo pipefail
 cd "$(dirname "$0")"
-echo "[1/2] Onceki derleme temizleniyor..."
+echo "[1/2] Cleaning the previous build..."
 rm -rf build dist
-echo "[2/2] PyInstaller calisiyor..."
+echo "[2/2] Running PyInstaller..."
 python3 -m PyInstaller --noconfirm --clean paketleme/potion.spec
 echo
-if [ -d dist/Potion.app ]; then echo "Hazir: dist/Potion.app"; else echo "Hazir: dist/Potion"; fi
+if [ -d dist/Potion.app ]; then echo "Ready: dist/Potion.app"; else echo "Ready: dist/Potion"; fi

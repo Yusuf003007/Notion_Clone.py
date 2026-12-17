@@ -1,161 +1,161 @@
-// Sag panel: yorumlar (discussion + comment + reaction) ve sayfa gecmisi (transaction_log).
-import { B, op, tx, istek, yeniId, yay } from './api.js';
-import { rtHtml, rtMetin, esc } from './zengin.js';
-import { h, bildir, onayla, zamanFark } from './ui.js';
-import { zamanMakinesi } from './zaman.js';
+// Side panel: comments (discussion + comment + reaction) and page history (transaction_log).
+import { B, op, tx, request, newId, emit } from './api.js';
+import { rtHtml, rtText, esc } from './rich_text.js';
+import { h, notify, confirmBtn, timeDiff } from './ui.js';
+import { timeMachine } from './time.js';
 
-const TEPKILER = ['👍', '❤️', '🎉', '😄', '👀', '🚀', '✅', '🤔'];
-const kullanici = () => localStorage.getItem('kullanici-adi') || 'Ben';
+const REACTIONS = ['👍', '❤️', '🎉', '😄', '👀', '🚀', '✅', '🤔'];
+const user = () => localStorage.getItem('user-name') || 'Me';
 
-export async function yorumPaneli(kap, sayfa, { yeniBlok, odakBlok } = {}) {
-  const kokId = sayfa.kokId;
-  kap.innerHTML = '';
-  const cozulenleriGoster = localStorage.getItem('cozulenler') === '1';
-  const ust = h('div', { class: 'panel-ust' }, h('strong', { text: 'Yorumlar' }), h('span', { class: 'bosluk' }),
-    h('label', { class: 'kucuk-yazi soluk' }, h('input', { type: 'checkbox', checked: cozulenleriGoster, onchange: e => { localStorage.setItem('cozulenler', e.target.checked ? '1' : '0'); yorumPaneli(kap, sayfa); } }), ' Çözülenler'));
-  kap.append(ust);
+export async function commentsPanel(holder, page, { newBlock, focusBlock } = {}) {
+  const rootId = page.rootId;
+  holder.innerHTML = '';
+  const showResolved = localStorage.getItem('cozulenler') === '1';
+  const headerBar = h('div', { class: 'panel-top' }, h('strong', { text: 'Comments' }), h('span', { class: 'gap' }),
+    h('label', { class: 'small-text muted' }, h('input', { type: 'checkbox', checked: showResolved, onchange: e => { localStorage.setItem('cozulenler', e.target.checked ? '1' : '0'); commentsPanel(holder, page); } }), ' Resolved'));
+  holder.append(headerBar);
 
-  // yeni tartisma
-  const hedefBlok = yeniBlok || kokId;
-  kap.append(yorumYazici(hedefBlok === kokId ? 'Sayfaya yorum ekle...' : 'Bu bloğa yorum ekle...', async metin => {
-    const did = yeniId(), cid = yeniId();
-    const b = B[hedefBlok];
+  // new comment thread
+  const targetBlock = newBlock || rootId;
+  holder.append(commentWriter(targetBlock === rootId ? 'Add a comment to the page...' : 'Add a comment to this block...', async text => {
+    const did = newId(), cid = newId();
+    const b = B[targetBlock];
     if (b) b.discussions = [...(b.discussions || []), did];
     await tx([
-      op.set('discussion', did, [], { parent_id: hedefBlok, parent_table: 'block', comments: [cid] }),
-      op.set('comment', cid, [], { parent_id: did, parent_table: 'discussion', text: [[metin]] }),
-      op.listAfter('block', hedefBlok, ['discussions'], did),
+      op.set('discussion', did, [], { parent_id: targetBlock, parent_table: 'block', comments: [cid] }),
+      op.set('comment', cid, [], { parent_id: did, parent_table: 'discussion', text: [[text]] }),
+      op.listAfter('block', targetBlock, ['discussions'], did),
     ]);
-    if (hedefBlok !== kokId) sayfa.blokYenile(hedefBlok);
-    yorumPaneli(kap, sayfa, { odakBlok: hedefBlok });
-  }, yeniBlok && yeniBlok !== kokId ? rtMetin(B[yeniBlok]?.properties?.title).slice(0, 80) : null, !!yeniBlok));
+    if (targetBlock !== rootId) page.refreshBlock(targetBlock);
+    commentsPanel(holder, page, { focusBlock: targetBlock });
+  }, newBlock && newBlock !== rootId ? rtText(B[newBlock]?.properties?.title).slice(0, 80) : null, !!newBlock));
 
-  const idler = [kokId, ...Object.values(B).filter(b => b.alive !== false && (b.discussions || []).length && b.id !== kokId && sayfaninIcinde(b.id, kokId)).map(b => b.id)];
-  const sonuclar = await Promise.all(idler.map(id => istek('/yorum/' + id).then(t => t.map(x => ({ ...x, blokId: id }))).catch(() => [])));
-  const tartismalar = sonuclar.flat().filter(t => t.yorumlar.length && (cozulenleriGoster || !t.cozuldu));
-  if (!tartismalar.length) kap.append(h('div', { class: 'soluk panel-bos', text: 'Henüz yorum yok.' }));
-  for (const t of tartismalar) {
-    const kart = h('div', { class: 'tartisma' + (t.cozuldu ? ' cozuldu' : '') + (t.blokId === odakBlok ? ' odakta' : '') });
-    if (t.blokId !== kokId) {
-      kart.append(h('div', { class: 'tartisma-baglam', onclick: () => sayfa.blogaGit(t.blokId) },
-        t.baglam ? `"${t.baglam}"` : rtMetin(B[t.blokId]?.properties?.title).slice(0, 90) || '(blok)'));
+  const idleIds = [rootId, ...Object.values(B).filter(b => b.alive !== false && (b.discussions || []).length && b.id !== rootId && inThisPage(b.id, rootId)).map(b => b.id)];
+  const results = await Promise.all(idleIds.map(id => request('/comment/' + id).then(t => t.map(x => ({ ...x, blockId: id }))).catch(() => [])));
+  const threads = results.flat().filter(t => t.comments.length && (showResolved || !t.cozuldu));
+  if (!threads.length) holder.append(h('div', { class: 'muted panel-empty', text: 'No comments yet.' }));
+  for (const t of threads) {
+    const card = h('div', { class: 'discussion' + (t.cozuldu ? ' resolved' : '') + (t.blockId === focusBlock ? ' focused' : '') });
+    if (t.blockId !== rootId) {
+      card.append(h('div', { class: 'discussion-context', onclick: () => page.goToBlock(t.blockId) },
+        t.linkCtx ? `"${t.linkCtx}"` : rtText(B[t.blockId]?.properties?.title).slice(0, 90) || '(block)'));
     }
-    for (const y of t.yorumlar) kart.append(yorumCiz(y, t, kap, sayfa));
-    kart.append(h('div', { class: 'tartisma-arac' },
-      h('button', { class: 'kucuk-dugme', text: t.cozuldu ? 'Yeniden aç' : '✓ Çözüldü', onclick: async () => { await tx([op.set('discussion', t.id, ['resolved'], t.cozuldu ? 0 : 1)]); yorumPaneli(kap, sayfa); } })));
-    kart.append(yorumYazici('Yanıtla...', async metin => {
-      const cid = yeniId();
-      await tx([op.set('comment', cid, [], { parent_id: t.id, parent_table: 'discussion', text: [[metin]] }), op.listAfter('discussion', t.id, ['comments'], cid)]);
-      yorumPaneli(kap, sayfa, { odakBlok: t.blokId });
+    for (const y of t.comments) card.append(commentDraw(y, t, holder, page));
+    card.append(h('div', { class: 'discussion-tool' },
+      h('button', { class: 'small-button', text: t.cozuldu ? 'Reopen' : '✓ Resolved', onclick: async () => { await tx([op.set('discussion', t.id, ['resolved'], t.cozuldu ? 0 : 1)]); commentsPanel(holder, page); } })));
+    card.append(commentWriter('Reply...', async text => {
+      const cid = newId();
+      await tx([op.set('comment', cid, [], { parent_id: t.id, parent_table: 'discussion', text: [[text]] }), op.listAfter('discussion', t.id, ['comments'], cid)]);
+      commentsPanel(holder, page, { focusBlock: t.blockId });
     }));
-    kap.append(kart);
+    holder.append(card);
   }
-  kap.querySelector('.tartisma.odakta')?.scrollIntoView({ block: 'nearest' });
+  holder.querySelector('.discussion.focused')?.scrollIntoView({ block: 'nearest' });
 }
 
-function sayfaninIcinde(id, kokId) {
+function inThisPage(id, rootId) {
   let p = B[id]?.parent_id, n = 0;
-  while (p && n++ < 30) { if (p === kokId) return true; const b = B[p]; if (!b || b.type === 'page') return false; p = b.parent_id; }
+  while (p && n++ < 30) { if (p === rootId) return true; const b = B[p]; if (!b || b.type === 'page') return false; p = b.parent_id; }
   return false;
 }
 
-function yorumCiz(y, t, kap, sayfa) {
-  const tepkiler = h('div', { class: 'tepkiler' },
-    ...Object.entries(y.tepkiler || {}).map(([em, n]) => h('button', { class: 'tepki', text: `${em} ${n}`, onclick: () => tepki(y.id, em, kap, sayfa, t.blokId) })),
-    h('button', { class: 'tepki ekle', text: '☺+', onclick: e => {
-      const secici = h('div', { class: 'tepki-secici' }, ...TEPKILER.map(em => h('button', { text: em, onclick: () => tepki(y.id, em, kap, sayfa, t.blokId) })));
-      e.currentTarget.replaceWith(secici);
+function commentDraw(y, t, holder, page) {
+  const reactions = h('div', { class: 'reactions' },
+    ...Object.entries(y.tepkiler || {}).map(([em, n]) => h('button', { class: 'reaction', text: `${em} ${n}`, onclick: () => reaction(y.id, em, holder, page, t.blockId) })),
+    h('button', { class: 'Add reaction', text: '☺+', onclick: e => {
+      const selector = h('div', { class: 'reaction-picker' }, ...REACTIONS.map(em => h('button', { text: em, onclick: () => reaction(y.id, em, holder, page, t.blockId) })));
+      e.currentTarget.replaceWith(selector);
     } }));
-  const metin = h('div', { class: 'yorum-metin', html: rtHtml(y.metin) });
-  return h('div', { class: 'yorum' },
-    h('div', { class: 'yorum-ust' }, h('span', { class: 'avatar', text: kullanici()[0] }), h('strong', { text: kullanici() }),
-      h('span', { class: 'soluk kucuk-yazi', text: ' ' + zamanFark(y.zaman) }), h('span', { class: 'bosluk' }),
-      h('button', { class: 'kucuk-dugme gizli-dugme', text: '✎', title: 'Düzenle', onclick: () => yorumDuzenle(y, metin, kap, sayfa) }),
-      h('button', { class: 'kucuk-dugme gizli-dugme', text: '🗑', title: 'Sil', onclick: () => yorumSil(y, t, kap, sayfa) })),
-    metin, tepkiler);
+  const text = h('div', { class: 'comment-text', html: rtHtml(y.text) });
+  return h('div', { class: 'comment' },
+    h('div', { class: 'comment-top' }, h('span', { class: 'avatar', text: user()[0] }), h('strong', { text: user() }),
+      h('span', { class: 'muted small-text', text: ' ' + timeDiff(y.time) }), h('span', { class: 'gap' }),
+      h('button', { class: 'small-button hidden-button', text: '✎', title: 'Edit', onclick: () => editComment(y, text, holder, page) }),
+      h('button', { class: 'small-button hidden-button', text: '🗑', title: 'Delete', onclick: () => commentDelete(y, t, holder, page) })),
+    text, reactions);
 }
 
-async function tepki(yorumId, emoji, kap, sayfa, blokId) {
-  await istek('/tepki/' + yorumId, { method: 'POST', govde: { emoji } });
-  yorumPaneli(kap, sayfa, { odakBlok: blokId });
+async function reaction(commentId, emoji, holder, page, blockId) {
+  await request('/reaction/' + commentId, { method: 'POST', body: { emoji } });
+  commentsPanel(holder, page, { focusBlock: blockId });
 }
 
-function yorumDuzenle(y, metinEl, kap, sayfa) {
-  const alan = h('textarea', { class: 'giris', rows: 2 });
-  alan.value = rtMetin(y.metin);
-  alan.addEventListener('keydown', async e => {
+function editComment(y, textEl, holder, page) {
+  const field = h('textarea', { class: 'input', rows: 2 });
+  field.value = rtText(y.text);
+  field.addEventListener('keydown', async e => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      await tx([op.set('comment', y.id, ['text'], [[alan.value]])]);
-      yorumPaneli(kap, sayfa);
+      await tx([op.set('comment', y.id, ['text'], [[field.value]])]);
+      commentsPanel(holder, page);
     }
-    if (e.key === 'Escape') yorumPaneli(kap, sayfa);
+    if (e.key === 'Escape') commentsPanel(holder, page);
   });
-  metinEl.replaceWith(alan);
-  alan.focus();
+  textEl.replaceWith(field);
+  field.focus();
 }
 
-async function yorumSil(y, t, kap, sayfa) {
-  if (!(await onayla('Yorum silinsin mi?', { evet: 'Sil', tehlike: true }))) return;
+async function commentDelete(y, t, holder, page) {
+  if (!(await confirmBtn('Delete this comment?', { yes: 'Delete', danger: true }))) return;
   const ops = [op.set('comment', y.id, ['alive'], 0), op.listRemove('discussion', t.id, ['comments'], y.id)];
-  if (t.yorumlar.length === 1) {
-    ops.push(op.set('discussion', t.id, ['alive'], 0), op.listRemove('block', t.blokId, ['discussions'], t.id));
-    const b = B[t.blokId];
+  if (t.comments.length === 1) {
+    ops.push(op.set('discussion', t.id, ['alive'], 0), op.listRemove('block', t.blockId, ['discussions'], t.id));
+    const b = B[t.blockId];
     if (b) {
       b.discussions = (b.discussions || []).filter(x => x !== t.id);
-      const temiz = (b.properties?.title || []).map(([m, i]) => {
+      const clean = (b.properties?.title || []).map(([m, i]) => {
         const k = (i || []).filter(x => !(x[0] === 'm' && x[1] === t.id));
         return k.length ? [m, k] : [m];
       });
-      if (JSON.stringify(temiz) !== JSON.stringify(b.properties?.title || [])) {
-        b.properties.title = temiz;
-        ops.push(op.set('block', b.id, ['properties', 'title'], temiz));
+      if (JSON.stringify(clean) !== JSON.stringify(b.properties?.title || [])) {
+        b.properties.title = clean;
+        ops.push(op.set('block', b.id, ['properties', 'title'], clean));
       }
     }
   }
   await tx(ops);
-  if (t.blokId !== sayfa.kokId) sayfa.blokYenile(t.blokId);
-  yorumPaneli(kap, sayfa);
+  if (t.blockId !== page.rootId) page.refreshBlock(t.blockId);
+  commentsPanel(holder, page);
 }
 
-function yorumYazici(yer, gonder, baglam, odaklan) {
-  const alan = h('textarea', { class: 'giris yorum-giris', rows: 1, placeholder: yer });
-  const dugme = h('button', { class: 'dugme mavi kucuk', text: 'Gönder', disabled: true });
-  const yolla = async () => {
-    const m = alan.value.trim();
+function commentWriter(spot, send, scope, focusOn) {
+  const field = h('textarea', { class: 'input comment-input', rows: 1, placeholder: spot });
+  const buttonEl = h('button', { class: 'button blue small', text: 'Send', disabled: true });
+  const dispatch = async () => {
+    const m = field.value.trim();
     if (!m) return;
-    dugme.disabled = true;
-    try { await gonder(m); } catch (e) { bildir(e.message, 'hata'); dugme.disabled = false; }
+    buttonEl.disabled = true;
+    try { await send(m); } catch (e) { notify(e.message, 'error'); buttonEl.disabled = false; }
   };
-  alan.addEventListener('input', () => { dugme.disabled = !alan.value.trim(); alan.style.height = 'auto'; alan.style.height = alan.scrollHeight + 'px'; });
-  alan.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); yolla(); } });
-  dugme.addEventListener('click', yolla);
-  if (odaklan) setTimeout(() => alan.focus(), 50);
-  return h('div', { class: 'yorum-kutu' }, baglam ? h('div', { class: 'tartisma-baglam', text: baglam }) : null,
-    h('div', { class: 'satir' }, h('span', { class: 'avatar', text: kullanici()[0] }), alan, dugme));
+  field.addEventListener('input', () => { buttonEl.disabled = !field.value.trim(); field.style.height = 'auto'; field.style.height = field.scrollHeight + 'px'; });
+  field.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); dispatch(); } });
+  buttonEl.addEventListener('click', dispatch);
+  if (focusOn) setTimeout(() => field.focus(), 50);
+  return h('div', { class: 'comment-box' }, scope ? h('div', { class: 'discussion-context', text: scope }) : null,
+    h('div', { class: 'row' }, h('span', { class: 'avatar', text: user()[0] }), field, buttonEl));
 }
 
-// gecmis
+// history
 
-export async function gecmisPaneli(kap, sayfa, { geriAl, yinele }) {
-  kap.innerHTML = '';
-  kap.append(h('div', { class: 'panel-ust' }, h('strong', { text: 'Sayfa geçmişi' }), h('span', { class: 'bosluk' }),
-    h('button', { class: 'kucuk-dugme', text: '⏱ Sürümler', title: 'Sayfanın eski bir haline dön', onclick: () => zamanMakinesi(sayfa.kokId) }),
-    h('button', { class: 'kucuk-dugme', text: '↶ Geri al', title: 'Ctrl+Z', onclick: geriAl }),
-    h('button', { class: 'kucuk-dugme', text: '↷ Yinele', title: 'Ctrl+Y', onclick: yinele })));
-  kap.append(h('p', { class: 'soluk kucuk-yazi', text: 'Her satır bir transaction. Geri alma da yeni bir transaction olarak kaydedilir.' }));
-  let liste;
-  try { liste = await istek('/gecmis?blok=' + encodeURIComponent(sayfa.kokId)); } catch (e) { kap.append(h('div', { class: 'soluk', text: e.message })); return; }
-  if (!liste.length) kap.append(h('div', { class: 'soluk panel-bos', text: 'Bu sayfada kayıtlı işlem yok.' }));
-  let sonGun = '';
-  for (const g of liste) {
-    const gun = new Date(g.zaman).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
-    if (gun !== sonGun) { kap.append(h('div', { class: 'menu-baslik', text: gun })); sonGun = gun; }
-    kap.append(h('div', { class: 'gecmis-satir' + (g.geri_alma ? ' geri' : '') },
-      h('span', { class: 'gecmis-saat', text: new Date(g.zaman).toTimeString().slice(0, 5) }),
-      h('span', { class: 'gecmis-ozet', text: g.ozet || 'islem' }),
-      g.geri_alma ? h('span', { class: 'rozet', text: 'geri alma' }) : g.yineleme ? h('span', { class: 'rozet', text: 'yineleme' }) : null,
-      h('span', { class: 'soluk kucuk-yazi', text: g.op_sayisi + ' op' })));
+export async function historyPanel(holder, page, { undoAction: undo, redo }) {
+  holder.innerHTML = '';
+  holder.append(h('div', { class: 'panel-top' }, h('strong', { text: 'Page history' }), h('span', { class: 'gap' }),
+    h('button', { class: 'small-button', text: '⏱ Versions', title: 'Return the page to an earlier state', onclick: () => timeMachine(page.rootId) }),
+    h('button', { class: 'small-button', text: '↶ Undo', title: 'Ctrl+Z', onclick: undo }),
+    h('button', { class: 'small-button', text: '↷ Redo', title: 'Ctrl+Y', onclick: redo })));
+  holder.append(h('p', { class: 'muted small-text', text: 'Each row is one transaction. Undo is saved as a new transaction too.' }));
+  let list;
+  try { list = await request('/history?block=' + encodeURIComponent(page.rootId)); } catch (e) { holder.append(h('div', { class: 'muted', text: e.message })); return; }
+  if (!list.length) holder.append(h('div', { class: 'muted panel-empty', text: 'No saved operations on this page.' }));
+  let lastDay = '';
+  for (const g of list) {
+    const dayOfMonth = new Date(g.time).toLocaleDateString('en-US', { day: 'numeric', month: 'long' });
+    if (dayOfMonth !== lastDay) { holder.append(h('div', { class: 'menu-title', text: dayOfMonth })); lastDay = dayOfMonth; }
+    holder.append(h('div', { class: 'history-row' + (g.undo_ops ? ' back' : '') },
+      h('span', { class: 'history-time', text: new Date(g.time).toTimeString().slice(0, 5) }),
+      h('span', { class: 'history-summary', text: g.summary || 'operation' }),
+      g.undo_ops ? h('span', { class: 'badge', text: 'undo' }) : g.redo ? h('span', { class: 'badge', text: 'redo' }) : null,
+      h('span', { class: 'muted small-text', text: g.op_count + ' op' })));
   }
 }
 

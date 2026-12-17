@@ -1,9 +1,9 @@
 @echo off
 cd /d "%~dp0"
-echo [1/2] Onceki derleme temizleniyor...
+echo [1/2] Cleaning the previous build...
 if exist build rmdir /s /q build
 if exist dist rmdir /s /q dist
-echo [2/2] PyInstaller calisiyor...
+echo [2/2] PyInstaller running...
 python -m PyInstaller --noconfirm --clean paketleme\potion.spec
 if errorlevel 1 (
   echo.
@@ -11,4 +11,4 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo Hazir: dist\Potion.exe
+echo Ready: dist\Potion.exe

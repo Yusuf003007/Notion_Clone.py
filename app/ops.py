@@ -1,16 +1,16 @@
-"""Operation / transaction motoru.
+"""Operation / transaction engine.
 
-Istemci dogrudan satir guncellemez, bir *operations* dizisi gonderir ve sunucu bunu
-tek SQLite transaction'i icinde uygular.
+The client does not update rows directly; it sends an *operations* array, and the server applies it
+within a single SQLite transaction.
 
-Her operation:
+Each operation:
     {"pointer": {"table": "block", "id": "...", "spaceId": "..."},
      "command": "set" | "update" | "listAfter" | "listBefore" | "listRemove",
      "path": ["properties", "title"],
      "args": ...}
 
-Geri alma: her transaction uygulanmadan once ters operation dizisi uretilir ve
-`transaction_log.geri_alma` kolonuna yazilir. Boylece undo da bir transaction olur.
+For undo: before each transaction is applied, an inverse operation array is generated and written
+to the `transaction_log.undo_ops` column. So undo is also a transaction.
 """
 import copy
 import json
@@ -18,16 +18,16 @@ import re
 import sqlite3
 from typing import Any
 
-from . import bildirim, db
+from . import notifications as notification, db
 
-IZINLI_TABLOLAR = {
+ALLOWED_TABLES = {
     "block", "space", "collection", "collection_view",
     "discussion", "comment",
 }
 
-# path'in ilk elemani olarak kabul edilen kolonlar. Buraya olmayan bir kolon
-# gelirse operation reddedilir; boylece path uzerinden SQL'e kolon adi sizmaz.
-IZINLI_KOLONLAR = {
+# columns accepted as the first element of a path. A column that is not listed here
+# is rejected, so column names never leak into SQL through the path.
+ALLOWED_COLUMNS = {
     "block": {
         "type", "properties", "content", "format", "parent_id", "parent_table",
         "collection_id", "view_ids", "discussions", "alive", "is_template",
@@ -43,280 +43,280 @@ IZINLI_KOLONLAR = {
     "comment": {"text", "alive"},
 }
 
-JSON_KOLONLARI = {
+JSON_COLUMNS = {
     "properties", "content", "format", "pages", "schema", "settings",
     "view_ids", "discussions", "query2", "template_pages", "comments", "text",
 }
-LISTE_KOLONLARI = {
+LIST_COLUMNS = {
     "content", "pages", "view_ids", "discussions", "template_pages",
     "comments", "text",
 }
 
 
-class OperationHatasi(Exception):
+class OperationError(Exception):
     pass
 
 
-KISA_ID = re.compile(r"^[A-Za-z0-9]{1,16}$")
+SHORT_ID = re.compile(r"^[A-Za-z0-9]{1,16}$")
 
 
-def _satir_oku(conn, tablo: str, kayit_id: str) -> sqlite3.Row | None:
-    return conn.execute(f"SELECT * FROM {tablo} WHERE id = ?", (kayit_id,)).fetchone()
+def _read_row(conn, table: str, record_id: str) -> sqlite3.Row | None:
+    return conn.execute(f"SELECT * FROM {table} WHERE id = ?", (record_id,)).fetchone()
 
 
-def _kolon_degeri(satir: sqlite3.Row, kolon: str) -> Any:
-    ham = satir[kolon]
-    if kolon in JSON_KOLONLARI:
-        bos = [] if kolon in LISTE_KOLONLARI else {}
-        if not ham:
-            return bos
+def _column_value(row: sqlite3.Row, col: str) -> Any:
+    raw = row[col]
+    if col in JSON_COLUMNS:
+        empty = [] if col in LIST_COLUMNS else {}
+        if not raw:
+            return empty
         try:
-            return json.loads(ham)
+            return json.loads(raw)
         except (ValueError, TypeError):
-            return bos
-    return ham
+            return empty
+    return raw
 
 
-def _ic_yola_yaz(kok: Any, yol: list[str], deger: Any) -> Any:
-    if not yol:
-        return deger
-    if not isinstance(kok, dict):
-        kok = {}
-    dugum = kok
-    for parca in yol[:-1]:
-        if not isinstance(dugum.get(parca), dict):
-            dugum[parca] = {}
-        dugum = dugum[parca]
-    if deger is None:
-        dugum.pop(yol[-1], None)
+def _write_internal(root: Any, path_value: list[str], raw_value: Any) -> Any:
+    if not path_value:
+        return raw_value
+    if not isinstance(root, dict):
+        root = {}
+    node = root
+    for part in path_value[:-1]:
+        if not isinstance(node.get(part), dict):
+            node[part] = {}
+        node = node[part]
+    if raw_value is None:
+        node.pop(path_value[-1], None)
     else:
-        dugum[yol[-1]] = deger
-    return kok
+        node[path_value[-1]] = raw_value
+    return root
 
 
-def _ic_yoldan_oku(kok: Any, yol: list[str]) -> Any:
-    dugum = kok
-    for parca in yol:
-        if isinstance(dugum, dict) and parca in dugum:
-            dugum = dugum[parca]
+def _read_internal(root: Any, path_value: list[str]) -> Any:
+    node = root
+    for part in path_value:
+        if isinstance(node, dict) and part in node:
+            node = node[part]
         else:
             return None
-    return dugum
+    return node
 
 
-def uygula(
+def apply(
     conn: sqlite3.Connection,
     operations: list[dict],
     user_id: str | None = None,
     is_undo: bool = False,
-    aciklama: str | None = None,
+    description: str | None = None,
 ) -> dict:
-    """operations dizisini tek SQLite transaction'i icinde uygular."""
+    """Applies the operations array within a single SQLite transaction."""
     if not isinstance(operations, list) or not operations:
-        raise OperationHatasi("operations boş olamaz")
+        raise OperationError("operations empty olamaz")
 
-    etkilenen: set[tuple[str, str]] = set()
-    space_id_son = None
-    ters: list[dict] = []
+    affected: set[tuple[str, str]] = set()
+    space_id_last = None
+    reverse_flag: list[dict] = []
 
-    with conn:  # hata olursa tamami geri alinir
-        for sira, op in enumerate(operations):
+    with conn:  # on error the whole batch is rolled back
+        for order, op in enumerate(operations):
             if not isinstance(op, dict):
-                raise OperationHatasi(f"operation {sira}: sozluk degil")
+                raise OperationError(f"operation {order}: sozluk degil")
             pointer = op.get("pointer") or {}
-            tablo = pointer.get("table")
-            kayit_id = pointer.get("id")
-            komut = op.get("command")
-            yol = op.get("path") or []
+            table = pointer.get("table")
+            record_id = pointer.get("id")
+            command = op.get("command")
+            path_value = op.get("path") or []
             args = op.get("args")
 
-            if tablo not in IZINLI_TABLOLAR:
-                raise OperationHatasi(f"operation {sira}: gecersiz tablo {tablo!r}")
-            if not kayit_id or not isinstance(kayit_id, str):
-                raise OperationHatasi(f"operation {sira}: pointer.id yok")
-            if not isinstance(yol, list) or not all(isinstance(p, str) for p in yol):
-                raise OperationHatasi(f"operation {sira}: path metin listesi olmali")
+            if table not in ALLOWED_TABLES:
+                raise OperationError(f"operation {order}: gecersiz table {table!r}")
+            if not record_id or not isinstance(record_id, str):
+                raise OperationError(f"operation {order}: pointer.id not found")
+            if not isinstance(path_value, list) or not all(isinstance(p, str) for p in path_value):
+                raise OperationError(f"operation {order}: path text listesi olmali")
 
-            space_id_son = pointer.get("spaceId") or space_id_son
-            satir = _satir_oku(conn, tablo, kayit_id)
+            space_id_last = pointer.get("spaceId") or space_id_last
+            row = _read_row(conn, table, record_id)
 
-            if satir is None:
-                if komut != "set" or yol:
-                    raise OperationHatasi(f"operation {sira}: {tablo}/{kayit_id} yok")
-                _yeni_kayit(conn, tablo, kayit_id, pointer.get("spaceId"), args, user_id)
-                ters.append({
+            if row is None:
+                if command != "set" or path_value:
+                    raise OperationError(f"operation {order}: {table}/{record_id} not found")
+                _new_record(conn, table, record_id, pointer.get("spaceId"), args, user_id)
+                reverse_flag.append({
                     "pointer": dict(pointer), "command": "set",
                     "path": ["alive"], "args": 0,
                 })
-                etkilenen.add((tablo, kayit_id))
+                affected.add((table, record_id))
                 continue
 
-            if tablo == "block" and yol and yol[0] in ("prop", "rel"):
-                for diger in _eav_yaz(conn, satir, yol, komut, args, sira, pointer, ters):
-                    etkilenen.add(("block", diger))
-                etkilenen.add((tablo, kayit_id))
+            if table == "block" and path_value and path_value[0] in ("prop", "rel"):
+                for other in _eav_write(conn, row, path_value, command, args, order, pointer, reverse_flag):
+                    affected.add(("block", other))
+                affected.add((table, record_id))
                 continue
 
-            if komut == "set" and not yol:
+            if command == "set" and not path_value:
                 if not isinstance(args, dict):
-                    raise OperationHatasi(f"operation {sira}: koksuz set args sozluk olmali")
-                for kolon, deger in args.items():
-                    eski = _kolon_degeri(satir, kolon) if kolon in satir.keys() else None
-                    _kolon_yaz(conn, tablo, kayit_id, kolon, deger, sira)
-                    ters.append({
+                    raise OperationError(f"operation {order}: koksuz set args sozluk olmali")
+                for col, raw_value in args.items():
+                    old = _column_value(row, col) if col in row.keys() else None
+                    _column_write(conn, table, record_id, col, raw_value, order)
+                    reverse_flag.append({
                         "pointer": dict(pointer), "command": "set",
-                        "path": [kolon], "args": eski,
+                        "path": [col], "args": old,
                     })
             else:
-                if not yol:
-                    raise OperationHatasi(f"operation {sira}: {komut} icin path gerekli")
-                kolon = yol[0]
-                if kolon not in IZINLI_KOLONLAR[tablo]:
-                    raise OperationHatasi(f"operation {sira}: {tablo}.{kolon} yazilamaz")
-                mevcut = _kolon_degeri(satir, kolon)
-                ic_yol = yol[1:]
-                # deepcopy sart: _ic_yola_yaz asagida mevcut'u yerinde degistiriyor,
-                # kopya almazsak geri alma kaydi da yeni degere donusur.
-                ters.append({
+                if not path_value:
+                    raise OperationError(f"operation {order}: {command}: path is required")
+                col = path_value[0]
+                if col not in ALLOWED_COLUMNS[table]:
+                    raise OperationError(f"operation {order}: cannot write to {table}.{col}")
+                current = _column_value(row, col)
+                inner_path = path_value[1:]
+                # deepcopy is needed: _write_path_inplace below changes the current value in place,
+                # and without a copy the undo record would also become the new value.
+                reverse_flag.append({
                     "pointer": dict(pointer), "command": "set",
-                    "path": [kolon], "args": copy.deepcopy(mevcut),
+                    "path": [col], "args": copy.deepcopy(current),
                 })
 
-                onceki_sema = copy.deepcopy(mevcut) if (tablo, kolon) == ("collection", "schema") else None
-                if komut == "set":
-                    yeni = _ic_yola_yaz(mevcut, ic_yol, args) if ic_yol else args
-                elif komut == "update":
+                previous_schema = copy.deepcopy(current) if (table, col) == ("collection", "schema") else None
+                if command == "set":
+                    new = _write_internal(current, inner_path, args) if inner_path else args
+                elif command == "update":
                     if not isinstance(args, dict):
-                        raise OperationHatasi(f"operation {sira}: update args sozluk olmali")
-                    hedef = _ic_yoldan_oku(mevcut, ic_yol) if ic_yol else mevcut
-                    hedef = dict(hedef) if isinstance(hedef, dict) else {}
-                    hedef.update(args)
-                    yeni = _ic_yola_yaz(mevcut, ic_yol, hedef) if ic_yol else hedef
-                elif komut in ("listAfter", "listBefore", "listRemove"):
-                    hedef = _ic_yoldan_oku(mevcut, ic_yol) if ic_yol else mevcut
-                    liste = list(hedef) if isinstance(hedef, list) else []
-                    liste = _liste_komutu(komut, liste, args, sira)
-                    yeni = _ic_yola_yaz(mevcut, ic_yol, liste) if ic_yol else liste
+                        raise OperationError(f"operation {order}: update args sozluk olmali")
+                    target = _read_internal(current, inner_path) if inner_path else current
+                    target = dict(target) if isinstance(target, dict) else {}
+                    target.update(args)
+                    new = _write_internal(current, inner_path, target) if inner_path else target
+                elif command in ("listAfter", "listBefore", "listRemove"):
+                    target = _read_internal(current, inner_path) if inner_path else current
+                    items_list = list(target) if isinstance(target, list) else []
+                    items_list = _list_command(command, items_list, args, order)
+                    new = _write_internal(current, inner_path, items_list) if inner_path else items_list
                 else:
-                    raise OperationHatasi(f"operation {sira}: bilinmeyen komut {komut!r}")
+                    raise OperationError(f"operation {order}: bilinmeyen komut {command!r}")
 
-                _kolon_yaz(conn, tablo, kayit_id, kolon, yeni, sira)
-                if onceki_sema is not None:
-                    for diger in _iki_yonlu_doldur(conn, kayit_id, onceki_sema, yeni):
-                        etkilenen.add(("block", diger))
+                _column_write(conn, table, record_id, col, new, order)
+                if previous_schema is not None:
+                    for other in _fill_two_way(conn, record_id, previous_schema, new):
+                        affected.add(("block", other))
 
-            etkilenen.add((tablo, kayit_id))
+            affected.add((table, record_id))
 
-        tx_id = db.yeni_id()
-        ters.reverse()
+        tx_id = db.new_id()
+        reverse_flag.reverse()
         conn.execute(
             "INSERT INTO transaction_log"
-            "(id, space_id, user_id, operations, geri_alma, timestamp, is_undo, aciklama)"
+            "(id, space_id, user_id, operations, undo_ops, timestamp, is_undo, description)"
             " VALUES(?,?,?,?,?,?,?,?)",
-            (tx_id, space_id_son or "", user_id,
+            (tx_id, space_id_last or "", user_id,
              json.dumps(operations, ensure_ascii=False),
-             json.dumps(ters, ensure_ascii=False),
-             db.simdi(), 1 if is_undo else 0, aciklama),
+             json.dumps(reverse_flag, ensure_ascii=False),
+             db.now(), 1 if is_undo else 0, description),
         )
-        for tablo, kayit_id in etkilenen:
-            if tablo == "block":
-                db.fts_guncelle(conn, kayit_id)
-            elif tablo == "collection":
-                _sema_aynala(conn, kayit_id)
-        bildirim_adedi = 0
+        for table, record_id in affected:
+            if table == "block":
+                db.fts_update(conn, record_id)
+            elif table == "collection":
+                _mirror_schema(conn, record_id)
+        notification_count = 0
         if not is_undo:
-            _yorum_bildirimleri(conn, operations, user_id)
-            bildirim_adedi = bildirim.transaction_bildirimleri(conn, operations, user_id, ters)
+            _comment_notifications(conn, operations, user_id)
+            notification_count = notification.transaction_notifications(conn, operations, user_id, reverse_flag)
 
     return {
         "transaction_id": tx_id,
-        "etkilenen": [{"table": t, "id": i} for t, i in sorted(etkilenen)],
-        "bildirim": bildirim_adedi,
+        "etkilenen": [{"table": t, "id": i} for t, i in sorted(affected)],
+        "notification": notification_count,
     }
 
 
-def geri_al(conn: sqlite3.Connection, user_id: str | None = None) -> dict:
-    """Son geri alinmamis transaction'i ters cevirir. Undo da bir transaction'dir."""
-    satir = conn.execute(
-        "SELECT id, geri_alma FROM transaction_log"
-        " WHERE is_undo = 0 AND geri_alma IS NOT NULL"
-        " AND id NOT IN (SELECT aciklama FROM transaction_log WHERE is_undo = 1"
-        "                AND aciklama IS NOT NULL)"
+def undo(conn: sqlite3.Connection, user_id: str | None = None) -> dict:
+    """Reverses the most recent transaction that has not been undone. An undo is also a transaction."""
+    row = conn.execute(
+        "SELECT id, undo_ops FROM transaction_log"
+        " WHERE is_undo = 0 AND undo_ops IS NOT NULL"
+        " AND id NOT IN (SELECT description FROM transaction_log WHERE is_undo = 1"
+        "                AND description IS NOT NULL)"
         " ORDER BY timestamp DESC LIMIT 1"
     ).fetchone()
-    if satir is None:
-        raise OperationHatasi("geri alınacak işlem yok")
+    if row is None:
+        raise OperationError("No operation available to undo")
     try:
-        ters = json.loads(satir["geri_alma"])
+        reverse_flag = json.loads(row["undo_ops"])
     except (ValueError, TypeError):
-        raise OperationHatasi("geri alma verisi bozuk")
-    if not ters:
-        raise OperationHatasi("geri alınacak işlem yok")
-    return uygula(conn, ters, user_id=user_id, is_undo=True, aciklama=satir["id"])
+        raise OperationError("Undo data is corrupted")
+    if not reverse_flag:
+        raise OperationError("No operation available to undo")
+    return apply(conn, reverse_flag, user_id=user_id, is_undo=True, description=row["id"])
 
 
-def _liste_komutu(komut: str, liste: list, args: Any, sira: int) -> list:
+def _list_command(command: str, items_list: list, args: Any, order: int) -> list:
     if not isinstance(args, dict):
-        raise OperationHatasi(f"operation {sira}: {komut} args sozluk olmali")
-    deger = args.get("id")
-    if deger is None:
-        raise OperationHatasi(f"operation {sira}: {komut} args.id gerekli")
+        raise OperationError(f"operation {order}: {command} args must be a dictionary")
+    raw_value = args.get("id")
+    if raw_value is None:
+        raise OperationError(f"operation {order}: {command} args.id is required")
 
-    if komut == "listRemove":
-        return [x for x in liste if x != deger]
+    if command == "listRemove":
+        return [x for x in items_list if x != raw_value]
 
-    liste = [x for x in liste if x != deger]
-    capa = args.get("after") if komut == "listAfter" else args.get("before")
-    if capa is None:
-        return liste + [deger] if komut == "listAfter" else [deger] + liste
+    items_list = [x for x in items_list if x != raw_value]
+    ref_item = args.get("after") if command == "listAfter" else args.get("before")
+    if ref_item is None:
+        return items_list + [raw_value] if command == "listAfter" else [raw_value] + items_list
     try:
-        yer = liste.index(capa)
+        placeholders = items_list.index(ref_item)
     except ValueError:
-        return liste + [deger]
-    if komut == "listAfter":
-        return liste[: yer + 1] + [deger] + liste[yer + 1:]
-    return liste[:yer] + [deger] + liste[yer:]
+        return items_list + [raw_value]
+    if command == "listAfter":
+        return items_list[: placeholders + 1] + [raw_value] + items_list[placeholders + 1:]
+    return items_list[:placeholders] + [raw_value] + items_list[placeholders:]
 
 
-def _kolon_yaz(conn, tablo: str, kayit_id: str, kolon: str, deger: Any, sira: int) -> None:
-    if kolon not in IZINLI_KOLONLAR[tablo]:
-        raise OperationHatasi(f"operation {sira}: {tablo}.{kolon} yazilamaz")
-    ham = json.dumps(deger, ensure_ascii=False) if kolon in JSON_KOLONLARI else deger
+def _column_write(conn, table: str, record_id: str, col: str, raw_value: Any, order: int) -> None:
+    if col not in ALLOWED_COLUMNS[table]:
+        raise OperationError(f"operation {order}: cannot write to {table}.{col}")
+    raw = json.dumps(raw_value, ensure_ascii=False) if col in JSON_COLUMNS else raw_value
 
-    parcalar = [f"{kolon} = ?"]
-    degerler: list[Any] = [ham]
-    if tablo in _SURUM_KOLONU_OLANLAR:
-        parcalar.append("version = version + 1")
-    if tablo in _SON_DUZENLEME_OLANLAR:
-        parcalar.append("last_edited_time = ?")
-        degerler.append(db.simdi())
-    degerler.append(kayit_id)
+    chunks = [f"{col} = ?"]
+    values_list: list[Any] = [raw]
+    if table in _VERSION_COLUMN_TYPES:
+        chunks.append("version = version + 1")
+    if table in _LAST_EDIT_TYPES:
+        chunks.append("last_edited_time = ?")
+        values_list.append(db.now())
+    values_list.append(record_id)
 
     conn.execute(
-        f"UPDATE {tablo} SET {', '.join(parcalar)} WHERE id = ?",
-        tuple(degerler),
+        f"UPDATE {table} SET {', '.join(chunks)} WHERE id = ?",
+        tuple(values_list),
     )
 
 
-# Hangi tabloda hangi kolon var: sema ile birebir tutulmali (app/db.py).
-_SURUM_KOLONU_OLANLAR = {"block", "space", "collection", "collection_view"}
-_SON_DUZENLEME_OLANLAR = {"block", "space", "collection", "collection_view", "comment"}
+# The columns for each table must exactly match the schema in app/db.py.
+_VERSION_COLUMN_TYPES = {"block", "space", "collection", "collection_view"}
+_LAST_EDIT_TYPES = {"block", "space", "collection", "collection_view", "comment"}
 
 
-def _yeni_kayit(conn, tablo: str, kayit_id: str, space_id: str | None, args: Any,
+def _new_record(conn, table: str, record_id: str, space_id: str | None, args: Any,
                 user_id: str | None) -> None:
     if not isinstance(args, dict):
-        raise OperationHatasi("yeni kayıt için args sözlük olmalı")
-    an = db.simdi()
+        raise OperationError("Arguments for a new record must be a dictionary")
+    an = db.now()
     sid = space_id or args.get("space_id") or ""
 
-    if tablo == "block":
+    if table == "block":
         conn.execute(
             "INSERT INTO block(id, space_id, type, properties, content, format,"
             " parent_id, parent_table, collection_id, view_ids, alive, is_template,"
             " created_time, last_edited_time, created_by_id, last_edited_by_id)"
             " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (kayit_id, sid, args.get("type", "text"),
+            (record_id, sid, args.get("type", "text"),
              json.dumps(args.get("properties", {}), ensure_ascii=False),
              json.dumps(args.get("content", []), ensure_ascii=False),
              json.dumps(args.get("format", {}), ensure_ascii=False),
@@ -327,211 +327,211 @@ def _yeni_kayit(conn, tablo: str, kayit_id: str, space_id: str | None, args: Any
              1 if args.get("is_template") else 0,
              an, an, user_id, user_id),
         )
-    elif tablo == "collection":
+    elif table == "collection":
         conn.execute(
             "INSERT INTO collection(id, space_id, name, icon, schema, format,"
             " parent_id, parent_table, alive, created_time, last_edited_time)"
             " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (kayit_id, sid, args.get("name"), args.get("icon"),
+            (record_id, sid, args.get("name"), args.get("icon"),
              json.dumps(args.get("schema", {}), ensure_ascii=False),
              json.dumps(args.get("format", {}), ensure_ascii=False),
              args.get("parent_id", ""), args.get("parent_table", "block"),
              1, an, an),
         )
-    elif tablo == "collection_view":
+    elif table == "collection_view":
         conn.execute(
             "INSERT INTO collection_view(id, space_id, type, name, format, query2,"
             " parent_id, parent_table, alive, created_time, last_edited_time)"
             " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (kayit_id, sid, args.get("type", "table"), args.get("name"),
+            (record_id, sid, args.get("type", "table"), args.get("name"),
              json.dumps(args.get("format", {}), ensure_ascii=False),
              json.dumps(args.get("query2", {}), ensure_ascii=False),
              args.get("parent_id", ""), args.get("parent_table", "block"),
              1, an, an),
         )
-    elif tablo == "discussion":
+    elif table == "discussion":
         conn.execute(
             "INSERT INTO discussion(id, space_id, parent_id, parent_table,"
             " comments, resolved, context, alive, created_time)"
             " VALUES(?,?,?,?,?,?,?,?,?)",
-            (kayit_id, sid, args.get("parent_id", ""),
+            (record_id, sid, args.get("parent_id", ""),
              args.get("parent_table", "block"),
              json.dumps(args.get("comments", []), ensure_ascii=False),
              0, args.get("context"), 1, an),
         )
-    elif tablo == "comment":
+    elif table == "comment":
         conn.execute(
             "INSERT INTO comment(id, space_id, parent_id, parent_table, text,"
             " created_by_id, alive, created_time, last_edited_time)"
             " VALUES(?,?,?,?,?,?,?,?,?)",
-            (kayit_id, sid, args.get("parent_id", ""),
+            (record_id, sid, args.get("parent_id", ""),
              args.get("parent_table", "discussion"),
              json.dumps(args.get("text", []), ensure_ascii=False),
              user_id, 1, an, an),
         )
     else:
-        raise OperationHatasi(f"{tablo} icin yeni kayit desteklenmiyor")
+        raise OperationError(f"new record is not supported for {table}")
 
 
-def yinele(conn: sqlite3.Connection, user_id: str | None = None) -> dict:
-    """Son geri almayi tekrar uygular. Arada normal bir duzenleme yapildiysa
-    yineleme yigini bosalmis sayilir (standart editor davranisi)."""
-    satirlar = conn.execute(
-        "SELECT id, is_undo, aciklama, geri_alma FROM transaction_log"
+def redo(conn: sqlite3.Connection, user_id: str | None = None) -> dict:
+    """Re-applies the most recently undone transaction. If a normal edit was made in between,
+    the redo stack is considered cleared (standard editor behavior)."""
+    rows = conn.execute(
+        "SELECT id, is_undo, description, undo_ops FROM transaction_log"
         " ORDER BY timestamp DESC LIMIT 400").fetchall()
-    yinelenmis = {r["aciklama"][len("yinele:"):] for r in satirlar
-                  if r["aciklama"] and r["aciklama"].startswith("yinele:")}
-    for r in satirlar:
-        if r["aciklama"] and r["aciklama"].startswith("yinele:"):
+    duplicated = {r["description"][len("redo:"):] for r in rows
+                  if r["description"] and r["description"].startswith("redo:")}
+    for r in rows:
+        if r["description"] and r["description"].startswith("redo:"):
             continue
         if not r["is_undo"]:
             break
-        if r["id"] in yinelenmis:
+        if r["id"] in duplicated:
             continue
-        ters = json.loads(r["geri_alma"] or "[]")
-        if not ters:
+        reverse_flag = json.loads(r["undo_ops"] or "[]")
+        if not reverse_flag:
             break
-        return uygula(conn, ters, user_id=user_id, is_undo=False,
-                      aciklama="yinele:" + r["id"])
-    raise OperationHatasi("yinelenecek işlem yok")
+        return apply(conn, reverse_flag, user_id=user_id, is_undo=False,
+                      description="redo:" + r["id"])
+    raise OperationError("no operation to repeat")
 
 
-def _eav_yaz(conn, satir, yol, komut, args, sira, pointer, ters) -> list[str]:
-    """block_property_value (prop) ve association_relation (rel) yazimi.
-    Deger satirin icinde degil ayri tabloda durur.
-    Iki yonlu iliskide karsi taraftaki satirlarin id'lerini dondurur."""
-    diger_satirlar: list[str] = []
-    if komut != "set" or len(yol) != 2 or not KISA_ID.match(yol[1]):
-        raise OperationHatasi(f"operation {sira}: {yol[0]} yolu [\"{yol[0]}\", kisa_id] olmali")
-    blok_id, kisa = satir["id"], yol[1]
+def _eav_write(conn, row, path_value, command, args, order, pointer, reverse_flag) -> list[str]:
+    """Writes block_property_value (prop) and association_relation (rel).
+    The value does not live in the row; it lives in a separate table.
+    For two-way relations, returns the ids of the rows on the other side."""
+    other_rows: list[str] = []
+    if command != "set" or len(path_value) != 2 or not SHORT_ID.match(path_value[1]):
+        raise OperationError(f"operation {order}: {path_value[0]} yolu [\"{path_value[0]}\", kisa_id] olmali")
+    block_id, short = row["id"], path_value[1]
 
-    if yol[0] == "prop":
-        eski = conn.execute(
+    if path_value[0] == "prop":
+        old = conn.execute(
             "SELECT property_value FROM block_property_value"
-            " WHERE parent_id = ? AND property_short_id = ?", (blok_id, kisa)).fetchone()
-        eski_deger = json.loads(eski["property_value"]) if eski and eski["property_value"] else None
+            " WHERE parent_id = ? AND property_short_id = ?", (block_id, short)).fetchone()
+        old_value = json.loads(old["property_value"]) if old and old["property_value"] else None
         if args is None:
             conn.execute("DELETE FROM block_property_value"
-                         " WHERE parent_id = ? AND property_short_id = ?", (blok_id, kisa))
+                         " WHERE parent_id = ? AND property_short_id = ?", (block_id, short))
         else:
             conn.execute(
                 "INSERT INTO block_property_value(id, space_id, parent_id,"
                 " property_short_id, property_value) VALUES(?,?,?,?,?)"
                 " ON CONFLICT(parent_id, property_short_id) DO UPDATE SET"
                 " property_value = excluded.property_value, version = version + 1",
-                (db.yeni_id(), satir["space_id"], blok_id, kisa,
+                (db.new_id(), row["space_id"], block_id, short,
                  json.dumps(args, ensure_ascii=False)))
     else:
         if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
-            raise OperationHatasi(f"operation {sira}: rel args id listesi olmali")
-        eski_deger = [r["to_block_id"] for r in conn.execute(
+            raise OperationError(f"operation {order}: rel args id listesi olmali")
+        old_value = [r["to_block_id"] for r in conn.execute(
             "SELECT to_block_id FROM association_relation WHERE from_block_id = ?"
             " AND property_short_id = ? AND alive = 1 ORDER BY created_time",
-            (blok_id, kisa)).fetchall()]
+            (block_id, short)).fetchall()]
         conn.execute("UPDATE association_relation SET alive = 0"
-                     " WHERE from_block_id = ? AND property_short_id = ?", (blok_id, kisa))
-        for hedef in args[:500]:
+                     " WHERE from_block_id = ? AND property_short_id = ?", (block_id, short))
+        for target in args[:500]:
             conn.execute(
                 "INSERT INTO association_relation(id, space_id, from_block_id,"
                 " to_block_id, property_short_id, created_time) VALUES(?,?,?,?,?,?)"
                 " ON CONFLICT(from_block_id, to_block_id, property_short_id)"
                 " DO UPDATE SET alive = 1, created_time = excluded.created_time",
-                (db.yeni_id(), satir["space_id"], blok_id, hedef, kisa, db.simdi()))
-        diger_satirlar = _ters_iliski_esitle(conn, satir, kisa, eski_deger, args[:500])
+                (db.new_id(), row["space_id"], block_id, target, short, db.now()))
+        other_rows = _sync_reverse_relation(conn, row, short, old_value, args[:500])
 
     conn.execute("UPDATE block SET version = version + 1, last_edited_time = ?"
-                 " WHERE id = ?", (db.simdi(), blok_id))
-    ters.append({"pointer": dict(pointer), "command": "set",
-                 "path": list(yol), "args": eski_deger})
-    return diger_satirlar
+                 " WHERE id = ?", (db.now(), block_id))
+    reverse_flag.append({"pointer": dict(pointer), "command": "set",
+                 "path": list(path_value), "args": old_value})
+    return other_rows
 
 
-def _sema_tanimi(conn, koleksiyon_id, kisa) -> dict:
-    r = conn.execute("SELECT schema FROM collection WHERE id = ?", (koleksiyon_id,)).fetchone()
+def _schema_def(conn, collection_id, short) -> dict:
+    r = conn.execute("SELECT schema FROM collection WHERE id = ?", (collection_id,)).fetchone()
     try:
-        t = (json.loads(r["schema"] or "{}") if r else {}).get(kisa)
+        t = (json.loads(r["schema"] or "{}") if r else {}).get(short)
     except (ValueError, TypeError, AttributeError):
         return {}
     return t if isinstance(t, dict) else {}
 
 
-def _ters_yaz(conn, space_id, kaynak, hedef, kisa, canli_mi: bool) -> None:
-    if canli_mi:
+def _write_reverse(conn, space_id, source, target, short, is_live: bool) -> None:
+    if is_live:
         conn.execute(
             "INSERT INTO association_relation(id, space_id, from_block_id,"
             " to_block_id, property_short_id, created_time) VALUES(?,?,?,?,?,?)"
             " ON CONFLICT(from_block_id, to_block_id, property_short_id)"
             " DO UPDATE SET alive = 1",
-            (db.yeni_id(), space_id, kaynak, hedef, kisa, db.simdi()))
+            (db.new_id(), space_id, source, target, short, db.now()))
     else:
         conn.execute("UPDATE association_relation SET alive = 0 WHERE from_block_id = ?"
-                     " AND to_block_id = ? AND property_short_id = ?", (kaynak, hedef, kisa))
+                     " AND to_block_id = ? AND property_short_id = ?", (source, target, short))
     conn.execute("UPDATE block SET version = version + 1, last_edited_time = ? WHERE id = ?",
-                 (db.simdi(), kaynak))
+                 (db.now(), source))
 
 
-def _ters_iliski_esitle(conn, satir, kisa, eski: list, yeni: list) -> list[str]:
-    """Iki yonlu iliski: A satiri r, B satiri t'ye baglaninca
-    B'deki karsi ozellikte t -> r kaydi da yazilir; baglanti kopunca o da kopar.
-    Karsi taraf transaction'a ayri operation olarak girmez: geri alma A tarafini
-    eski listeye dondurdugunde bu fonksiyon yeniden calisir ve B'yi de esitler."""
-    if not satir["collection_id"]:
+def _sync_reverse_relation(conn, row, short, old: list, new: list) -> list[str]:
+    """Two-way relation: when row A links its r property to row B's t property, the reverse record is written
+    to the opposite property on B; when the link is removed, that record is removed too.
+    The other side is not added as a separate operation in the transaction: when undo restores
+    A's side to the old list, this function runs again and makes B match."""
+    if not row["collection_id"]:
         return []
-    tanim = _sema_tanimi(conn, satir["collection_id"], kisa)
-    karsi = tanim.get("property")
-    if tanim.get("type") != "relation" or not isinstance(karsi, str) or not KISA_ID.match(karsi):
+    definition = _schema_def(conn, row["collection_id"], short)
+    opposite = definition.get("property")
+    if definition.get("type") != "relation" or not isinstance(opposite, str) or not SHORT_ID.match(opposite):
         return []
-    eski_kume, yeni_kume = set(eski or []), set(yeni or [])
-    dokunulan = []
-    for t in yeni_kume - eski_kume:
+    old_set, new_set = set(old or []), set(new or [])
+    touched = []
+    for t in new_set - old_set:
         if conn.execute("SELECT 1 FROM block WHERE id = ? AND alive = 1", (t,)).fetchone():
-            _ters_yaz(conn, satir["space_id"], t, satir["id"], karsi, True)
-            dokunulan.append(t)
-    for t in eski_kume - yeni_kume:
-        _ters_yaz(conn, satir["space_id"], t, satir["id"], karsi, False)
-        dokunulan.append(t)
-    return dokunulan
+            _write_reverse(conn, row["space_id"], t, row["id"], opposite, True)
+            touched.append(t)
+    for t in old_set - new_set:
+        _write_reverse(conn, row["space_id"], t, row["id"], opposite, False)
+        touched.append(t)
+    return touched
 
 
-def _iki_yonlu_doldur(conn, koleksiyon_id, onceki, yeni) -> list[str]:
-    """Var olan tek yonlu iliski iki yonluye cevrilince karsi tarafi geriye donuk doldurur."""
-    if not isinstance(yeni, dict):
+def _fill_two_way(conn, collection_id, previous, new) -> list[str]:
+    """When an existing one-way relation is turned into two-way, backfills the other side."""
+    if not isinstance(new, dict):
         return []
-    onceki = onceki if isinstance(onceki, dict) else {}
-    dokunulan: list[str] = []
-    for kisa, tanim in yeni.items():
-        if not isinstance(tanim, dict) or tanim.get("type") != "relation":
+    previous = previous if isinstance(previous, dict) else {}
+    touched: list[str] = []
+    for short, definition in new.items():
+        if not isinstance(definition, dict) or definition.get("type") != "relation":
             continue
-        karsi = tanim.get("property")
-        if not isinstance(karsi, str) or not KISA_ID.match(karsi):
+        opposite = definition.get("property")
+        if not isinstance(opposite, str) or not SHORT_ID.match(opposite):
             continue
-        if (onceki.get(kisa) or {}).get("property") == karsi:
+        if (previous.get(short) or {}).get("property") == opposite:
             continue
         for r in conn.execute(
                 "SELECT a.from_block_id, a.to_block_id, a.space_id FROM association_relation a"
                 " JOIN block b ON b.id = a.from_block_id"
                 " WHERE a.alive = 1 AND a.property_short_id = ? AND b.collection_id = ? AND b.alive = 1",
-                (kisa, koleksiyon_id)).fetchall():
-            _ters_yaz(conn, r["space_id"], r["to_block_id"], r["from_block_id"], karsi, True)
-            dokunulan.append(r["to_block_id"])
-    return dokunulan
+                (short, collection_id)).fetchall():
+            _write_reverse(conn, r["space_id"], r["to_block_id"], r["from_block_id"], opposite, True)
+            touched.append(r["to_block_id"])
+    return touched
 
 
-def _sema_aynala(conn, koleksiyon_id: str) -> None:
-    """collection.schema JSON'u tek dogruluk kaynagi; collection_property_schema
-    tablosu ondan yeniden uretilir."""
-    satir = conn.execute("SELECT space_id, schema FROM collection WHERE id = ?",
-                         (koleksiyon_id,)).fetchone()
-    if satir is None:
+def _mirror_schema(conn, collection_id: str) -> None:
+    """The collection.schema JSON is the single source of truth; the collection_property_schema
+    table is regenerated from it."""
+    row = conn.execute("SELECT space_id, schema FROM collection WHERE id = ?",
+                         (collection_id,)).fetchone()
+    if row is None:
         return
     try:
-        sema = json.loads(satir["schema"] or "{}")
+        table_schema = json.loads(row["schema"] or "{}")
     except (ValueError, TypeError):
         return
     conn.execute("UPDATE collection_property_schema SET alive = 0 WHERE parent_id = ?",
-                 (koleksiyon_id,))
-    for kisa, tanim in sema.items():
-        if not isinstance(tanim, dict):
+                 (collection_id,))
+    for short, definition in table_schema.items():
+        if not isinstance(definition, dict):
             continue
         conn.execute(
             "INSERT INTO collection_property_schema(id, space_id, parent_id,"
@@ -539,18 +539,18 @@ def _sema_aynala(conn, koleksiyon_id: str) -> None:
             " ON CONFLICT(parent_id, property_short_id) DO UPDATE SET"
             " property_schema = excluded.property_schema, alive = 1,"
             " version = version + 1",
-            (db.yeni_id(), satir["space_id"], koleksiyon_id, kisa,
-             json.dumps(tanim, ensure_ascii=False)))
+            (db.new_id(), row["space_id"], collection_id, short,
+             json.dumps(definition, ensure_ascii=False)))
 
 
-def _yorum_bildirimleri(conn, operations, user_id) -> None:
-    """Yeni yorum olusturulunca gelen kutusuna bildirim dusurur."""
+def _comment_notifications(conn, operations, user_id) -> None:
+    """Adds a notification to the inbox when a new comment is created."""
     for op in operations:
         p = op.get("pointer") or {}
         if p.get("table") != "comment" or op.get("command") != "set" or op.get("path"):
             continue
         args = op.get("args") or {}
-        metin = "".join(x[0] for x in args.get("text") or []
+        text = "".join(x[0] for x in args.get("text") or []
                         if isinstance(x, list) and x and isinstance(x[0], str))
         disc = conn.execute("SELECT parent_id, space_id FROM discussion WHERE id = ?",
                             (args.get("parent_id"),)).fetchone()
@@ -559,6 +559,6 @@ def _yorum_bildirimleri(conn, operations, user_id) -> None:
         conn.execute(
             "INSERT INTO notification(id, space_id, user_id, type, payload, created_time)"
             " VALUES(?,?,?,?,?,?)",
-            (db.yeni_id(), disc["space_id"], user_id or "", "yorum",
-             json.dumps({"block_id": disc["parent_id"], "metin": metin[:200]},
-                        ensure_ascii=False), db.simdi()))
+            (db.new_id(), disc["space_id"], user_id or "", "comment",
+             json.dumps({"block_id": disc["parent_id"], "text": text[:200]},
+                        ensure_ascii=False), db.now()))
