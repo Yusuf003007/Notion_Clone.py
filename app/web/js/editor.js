@@ -1,1141 +1,1135 @@
-// Blok editoru. Bir sayfayi (ya da satir sayfasini) bir kapsayiciya cizer ve duzenletir.
-// Her degisiklik operation olarak gonderilir; istemci deposu (B) once guncellenir (iyimser yazma).
-import {
-  B, durum, op, tx, gecikmeli, bekleyeniAl, istek, depola, yeniId, simdi, yay, olay,
-  baslikMetni, sayfaAdi, sayfaAdlariniYukle, kisaId, kisiListesi, kisileriYukle,
-} from './api.js';
-import {
-  rtHtml, domRt, rtMetin, rtUzunluk, rtDilim, rtBirlestir, rtBicim, secimAraligi, imlecAl, imlecKoy,
-  imlecKutusu, ilkSatirda, sonSatirda, texMathml, kodRenklendir, KOD_DILLERI, kodDilAdi, esc, guvenliUrl, tarihYaz,
-} from './zengin.js';
-import { h, menu, popover, modal, bildir, sor, onayla, emojiSec, RENKLER, zamanFark, panoyaKopyala, tarihAnahtari, icerir } from './ui.js';
-import { VeriTabani, satirOzellikleri, dbOlusturOps } from './veritabani.js';
-import { htmlBloklar, htmlTercihEt } from './yapistir.js';
+// Block editor. Draws and edits a page (or a record page) inside a container.
+// Every change is sent as an operation; the client store (B) is updated first (optimistic write).
+import { B, appState, op, tx, delayed, takePending, request, storeLocal, newId, now, emit, event, titleText, pageName, loadPageNames, shortId, personList, loadPeople } from './api.js';
+import { rtHtml, domRt, rtText, rtLength, rtSlice, rtMerge, rtFormat, selectionRange, getCaret, setCaret, caretBox, onFirstLine, onLastLine, texMathml, highlightCode, CODE_LANGUAGES, codeLangName, esc, safeUrl, writeDate } from './rich_text.js';
+import { h, menu, popover, modal, notify, ask, confirmBtn, pickEmoji, COLORS, timeDiff, copyToClipboard, dateKey, containsText } from './ui.js';
+import { dataDb, rowProperties, dbCreateOps } from './database.js';
+import { htmlBlocks, preferHtml } from './paste.js';
 
-export const METIN_TIPLERI = new Set(['text', 'heading1', 'heading2', 'heading3', 'heading4', 'bulleted_list',
+export const TEXT_TYPES = new Set(['text', 'heading1', 'heading2', 'heading3', 'heading4', 'bulleted_list',
   'numbered_list', 'todo', 'toggle', 'quote', 'callout']);
-const LISTE_TIPLERI = new Set(['bulleted_list', 'numbered_list', 'todo', 'toggle']);
-const COCUK_ALABILIR = new Set([...METIN_TIPLERI, 'column', 'transclusion_container', 'tab_panel']);
-const SAYFA_TIPLERI = new Set(['page', 'collection_view_page']);
+const LIST_TYPES = new Set(['bulleted_list', 'numbered_list', 'todo', 'toggle']);
+const CAN_HAVE_CHILDREN = new Set([...TEXT_TYPES, 'column', 'transclusion_container', 'tab_panel']);
+const PAGE_TYPES = new Set(['page', 'collection_view_page']);
 
-const YER_TUTUCU = {
-  text: "Yazmaya başlayın ya da komutlar için '/' yazın", heading1: 'Başlık 1', heading2: 'Başlık 2',
-  heading3: 'Başlık 3', heading4: 'Başlık 4', bulleted_list: 'Liste', numbered_list: 'Liste', todo: 'Yapılacak',
-  toggle: 'Açılır liste', quote: 'Alıntı', callout: 'Bir şey yazın...',
+const PLACEHOLDER = {
+  text: "Start typing, or type '/' for commands", heading1: 'Title 1', heading2: 'Title 2',
+  heading3: 'Title 3', heading4: 'Title 4', bulleted_list: 'List', numbered_list: 'List', todo: 'To-do',
+  toggle: 'Dropdown list', quote: 'Quote', callout: 'Type something...',
 };
 
-export const TIP_ADLARI = {
-  text: ['Metin', 'Aa'], heading1: ['Başlık 1', 'H1'], heading2: ['Başlık 2', 'H2'], heading3: ['Başlık 3', 'H3'], heading4: ['Başlık 4', 'H4'],
-  bulleted_list: ['Madde işaretli liste', '•'], numbered_list: ['Numaralı liste', '1.'], todo: ['Yapılacaklar', '☑'],
-  toggle: ['Açılır liste', '▸'], quote: ['Alıntı', '❝'], callout: ['Bilgi kutusu', '💡'], code: ['Kod', '</>'],
-  page: ['Sayfa', '📄'], drawing: ['Çizim', '✎'],
+export const TYPE_NAMES = {
+  text: ['Text', 'Aa'], heading1: ['Title 1', 'H1'], heading2: ['Title 2', 'H2'], heading3: ['Title 3', 'H3'], heading4: ['Title 4', 'H4'],
+  bulleted_list: ['Madde checked list', '•'], numbered_list: ['Numbered list', '1.'], todo: ['To-do items', '☑'],
+  toggle: ['Dropdown list', '▸'], quote: ['Quote', '❝'], callout: ['Callout', '💡'], code: ['Code', '</>'],
+  page: ['Page', '📄'], drawing: ['Drawing', '✎'],
 };
 
-const KOMUTLAR = [
-  { baslik: 'Temel bloklar' },
-  { tip: 'text', ad: 'Metin', ikon: 'Aa', anahtar: 'text duz paragraf', aciklama: 'Düz metinle yazın' },
-  { tip: 'page', ad: 'Sayfa', ikon: '📄', anahtar: 'page alt sayfa', aciklama: 'İçine sayfa yerleştirin' },
-  { islem: 'sayfa_baglanti', ad: 'Sayfaya bağlantı', ikon: '↗', anahtar: 'link to page sayfa baglanti alias kisayol', aciklama: 'Var olan bir sayfaya giden blok' },
-  { tip: 'todo', ad: 'Yapılacaklar listesi', ikon: '☑', anahtar: 'todo checkbox gorev', aciklama: 'İşaret kutulu görevler' },
-  { tip: 'heading1', ad: 'Başlık 1', ikon: 'H1', anahtar: 'h1 heading baslik', aciklama: 'Büyük bölüm başlığı' },
-  { tip: 'heading2', ad: 'Başlık 2', ikon: 'H2', anahtar: 'h2 heading baslik', aciklama: 'Orta bölüm başlığı' },
-  { tip: 'heading3', ad: 'Başlık 3', ikon: 'H3', anahtar: 'h3 heading baslik', aciklama: 'Küçük bölüm başlığı' },
-  { tip: 'heading4', ad: 'Başlık 4', ikon: 'H4', anahtar: 'h4 heading baslik', aciklama: 'En küçük bölüm başlığı' },
-  { tip: 'bulleted_list', ad: 'Madde işaretli liste', ikon: '•', anahtar: 'bullet liste ul' },
-  { tip: 'numbered_list', ad: 'Numaralı liste', ikon: '1.', anahtar: 'numbered liste ol sayi' },
-  { tip: 'toggle', ad: 'Açılır liste', ikon: '▸', anahtar: 'toggle katlanir' },
-  { tip: 'quote', ad: 'Alıntı', ikon: '❝', anahtar: 'quote alinti' },
-  { tip: 'divider', ad: 'Ayırıcı', ikon: '—', anahtar: 'divider cizgi hr ayir' },
-  { tip: 'callout', ad: 'Bilgi kutusu', ikon: '💡', anahtar: 'callout not uyari' },
-  { tip: 'table', ad: 'Basit tablo', ikon: '▦', anahtar: 'table tablo izgara' },
-  { tip: 'heading1', format: { toggleable: true }, ad: 'Açılır başlık 1', ikon: '▸H1', anahtar: 'toggle heading acilir baslik h1' },
-  { tip: 'heading2', format: { toggleable: true }, ad: 'Açılır başlık 2', ikon: '▸H2', anahtar: 'toggle heading acilir baslik h2' },
-  { tip: 'heading3', format: { toggleable: true }, ad: 'Açılır başlık 3', ikon: '▸H3', anahtar: 'toggle heading acilir baslik h3' },
-  { tip: 'heading4', format: { toggleable: true }, ad: 'Açılır başlık 4', ikon: '▸H4', anahtar: 'toggle heading acilir baslik h4' },
-  { islem: 'sablon', ad: 'Şablondan', ikon: '📋', anahtar: 'template sablon', aciklama: 'Kayıtlı bir şablonu bu sayfaya uygula' },
-  { islem: 'toplanti', ad: 'Toplantı notu', ikon: '🎙', anahtar: 'meeting toplanti not gundem', aciklama: 'Gündem, notlar, yapılacaklar, kararlar' },
-  { baslik: 'Medya' },
-  { tip: 'image', ad: 'Resim', ikon: '🖼', anahtar: 'image resim foto gorsel' },
-  { tip: 'video', ad: 'Video', ikon: '🎬', anahtar: 'video youtube' },
-  { tip: 'file', ad: 'Dosya', ikon: '📎', anahtar: 'file dosya ek' },
-  { tip: 'audio', ad: 'Ses', ikon: '🎵', anahtar: 'audio ses muzik mp3 kayit' },
-  { tip: 'pdf', ad: 'PDF', ikon: '📕', anahtar: 'pdf belge dokuman' },
-  { tip: 'bookmark', ad: 'Yer imi', ikon: '🔖', anahtar: 'bookmark link baglanti' },
-  { tip: 'embed', ad: 'Gömülü içerik', ikon: '🧩', anahtar: 'embed iframe gom' },
-  { tip: 'code', ad: 'Kod', ikon: '</>', anahtar: 'code kod snippet' },
-  { tip: 'drawing', ad: 'Çizim', ikon: '✎', anahtar: 'drawing cizim karalama sketch kalem', aciklama: 'Serbest elle çizim tuvali' },
-  { islem: 'iceri', ad: 'İçeri aktar', ikon: '📥', anahtar: 'import iceri aktar markdown csv', aciklama: 'Markdown ya da CSV dosyası' },
-  { baslik: 'Veritabanı' },
-  { db: 'table', ad: 'Tablo görünümü', ikon: '▤', anahtar: 'database veritabani table tablo' },
-  { db: 'board', ad: 'Pano görünümü', ikon: '▥', anahtar: 'database board kanban pano' },
-  { db: 'list', ad: 'Liste görünümü', ikon: '☰', anahtar: 'database list liste' },
-  { db: 'gallery', ad: 'Galeri görünümü', ikon: '▦', anahtar: 'database gallery galeri' },
-  { db: 'calendar', ad: 'Takvim görünümü', ikon: '📅', anahtar: 'database calendar takvim' },
-  { db: 'timeline', ad: 'Zaman çizelgesi', ikon: '⏱', anahtar: 'database timeline zaman gantt' },
-  { db: 'chart', ad: 'Grafik görünümü', ikon: '📊', anahtar: 'database chart grafik' },
-  { db: 'feed', ad: 'Akış görünümü', ikon: '📰', anahtar: 'database feed akis' },
-  { db: 'form_editor', ad: 'Form', ikon: '📝', anahtar: 'database form anket' },
-  { db: 'map', ad: 'Harita görünümü', ikon: '🗺', anahtar: 'database map harita konum' },
-  { islem: 'bagli_db', ad: 'Bağlı veritabanı', ikon: '↗', anahtar: 'linked database bagli veritabani view baglanti' },
-  { dbSayfa: 'table', ad: 'Tam sayfa veritabanı', ikon: '🗃', anahtar: 'database full page veritabani sayfa' },
-  { baslik: 'Gelişmiş' },
-  { tip: 'table_of_contents', ad: 'İçindekiler', ikon: '☷', anahtar: 'toc icindekiler' },
-  { tip: 'breadcrumb', ad: 'Ekmek kırıntısı', ikon: '›', anahtar: 'breadcrumb yol' },
-  { tip: 'equation', ad: 'Blok denklem', ikon: '∑', anahtar: 'equation math tex denklem formul' },
-  { islem: 'senkron', ad: 'Senkron blok', ikon: '⟳', anahtar: 'synced block senkron esitle', aciklama: 'Birden çok sayfada aynı içerik' },
-  { tip: 'button', ad: 'Buton', ikon: '⏺', anahtar: 'button buton dugme otomasyon', aciklama: 'Tıklayınca blok ekle, satır ekle, sayfa aç' },
-  { islem: 'sekme', ad: 'Sekmeler', ikon: '⊟', anahtar: 'tabs sekme sekmeler', aciklama: 'İçeriği sekmelere böl' },
-  { islem: 'sutun2', ad: '2 sütun', ikon: '⫴', anahtar: 'column sutun' },
-  { islem: 'sutun3', ad: '3 sütun', ikon: '⫴', anahtar: 'column sutun' },
-  { islem: 'sutun4', ad: '4 sütun', ikon: '⫴', anahtar: 'column sutun' },
-  { islem: 'sutun5', ad: '5 sütun', ikon: '⫴', anahtar: 'column sutun' },
-  { baslik: 'Satır içi' },
-  { islem: 'bahset', ad: 'Sayfadan bahset', ikon: '@', anahtar: 'mention bahset link sayfa' },
-  { islem: 'tarih', ad: 'Bugünün tarihi', ikon: '📅', anahtar: 'date tarih bugun' },
-  { islem: 'ieq', ad: 'Satır içi denklem', ikon: '√', anahtar: 'inline equation denklem' },
-  { islem: 'emoji', ad: 'Emoji', ikon: '😀', anahtar: 'emoji' },
-  { baslik: 'Renk' },
-  ...RENKLER.map(([k, ad]) => ({ renk: k, ad: ad + ' metin', ikonHtml: `<span class="renk-ornek renk-${k}">A</span>`, ikon: 'A', anahtar: 'color renk ' + k })),
-  ...RENKLER.filter(([k]) => k !== 'default').map(([k, ad]) => ({ renk: k + '_background', ad: ad + ' arka plan', ikonHtml: `<span class="renk-ornek renk-${k}_background">A</span>`, ikon: 'A', anahtar: 'color background arka renk ' + k })),
+const COMMANDS = [
+  { title: 'Basic blocks' },
+  { type: 'text', name: 'Text', icon: 'Aa', keyword: 'text plain paragraph', description: 'Plain metinle type' },
+  { type: 'page', name: 'Page', icon: '📄', keyword: 'page sub page', description: 'Place inside a page' },
+  { operation: 'page_link', name: 'Link to page', icon: '↗', keyword: 'link to page page connection alias shortcut', description: 'Block that links to an existing page' },
+  { type: 'todo', name: 'To-do list', icon: '☑', keyword: 'todo checkbox task', description: 'Checkbox tasks' },
+  { type: 'heading1', name: 'Title 1', icon: 'H1', keyword: 'h1 heading title', description: 'Large section heading' },
+  { type: 'heading2', name: 'Title 2', icon: 'H2', keyword: 'h2 heading title', description: 'Orta section title' },
+  { type: 'heading3', name: 'Title 3', icon: 'H3', keyword: 'h3 heading title', description: 'Small section title' },
+  { type: 'heading4', name: 'Title 4', icon: 'H4', keyword: 'h4 heading title', description: 'En small section title' },
+  { type: 'bulleted_list', name: 'Madde checked list', icon: '•', keyword: 'bullet list ul' },
+  { type: 'numbered_list', name: 'Numbered list', icon: '1.', keyword: 'numbered list ol number' },
+  { type: 'toggle', name: 'Dropdown list', icon: '▸', keyword: 'toggle collapse' },
+  { type: 'quote', name: 'Quote', icon: '❝', keyword: 'quote quote' },
+  { type: 'divider', name: 'Divider', icon: '—', keyword: 'divider line hr separate' },
+  { type: 'callout', name: 'Callout', icon: '💡', keyword: 'callout not warning' },
+  { type: 'table', name: 'Basit table', icon: '▦', keyword: 'table table izgara' },
+  { type: 'heading1', format: { toggleable: true }, name: 'Dropdown title 1', icon: '▸H1', keyword: 'toggle heading dropdown title h1' },
+  { type: 'heading2', format: { toggleable: true }, name: 'Dropdown title 2', icon: '▸H2', keyword: 'toggle heading dropdown title h2' },
+  { type: 'heading3', format: { toggleable: true }, name: 'Dropdown title 3', icon: '▸H3', keyword: 'toggle heading dropdown title h3' },
+  { type: 'heading4', format: { toggleable: true }, name: 'Dropdown title 4', icon: '▸H4', keyword: 'toggle heading dropdown title h4' },
+  { operation: 'template', name: 'From template', icon: '📋', keyword: 'template template', description: 'Apply a saved template to this page' },
+  { operation: 'meeting', name: 'Meeting note', icon: '🎙', keyword: 'meeting meeting notes agenda', description: 'Agenda, notes, to-dos, decisions' },
+  { title: 'Medya' },
+  { type: 'image', name: 'Image', icon: '🖼', keyword: 'image image foto gorsel' },
+  { type: 'video', name: 'Video', icon: '🎬', keyword: 'video youtube' },
+  { type: 'file', name: 'File', icon: '📎', keyword: 'file file ek' },
+  { type: 'audio', name: 'Ses', icon: '🎵', keyword: 'audio sound music mp3 record' },
+  { type: 'pdf', name: 'PDF', icon: '📕', keyword: 'pdf belge dokuman' },
+  { type: 'bookmark', name: 'Bookmark', icon: '🔖', keyword: 'bookmark link connection' },
+  { type: 'embed', name: 'Embedded content', icon: '🧩', keyword: 'embed iframe embed' },
+  { type: 'code', name: 'Code', icon: '</>', keyword: 'code code snippet' },
+  { type: 'drawing', name: 'Drawing', icon: '✎', keyword: 'drawing sketch doodle pen', description: 'Serbest elle drawing tuvali' },
+  { operation: 'import', name: 'Import content', icon: '📥', keyword: 'import bring in markdown csv', description: 'Markdown ya da CSV file' },
+  { title: 'Database' },
+  { db: 'table', name: 'Table view', icon: '▤', keyword: 'database database table table' },
+  { db: 'board', name: 'Board view', icon: '▥', keyword: 'database board kanban board' },
+  { db: 'list', name: 'List view', icon: '☰', keyword: 'database list list' },
+  { db: 'gallery', name: 'Gallery view', icon: '▦', keyword: 'database gallery gallery' },
+  { db: 'calendar', name: 'Calendar view', icon: '📅', keyword: 'database calendar calendar' },
+  { db: 'timeline', name: 'Timeline', icon: '⏱', keyword: 'database timeline time gantt' },
+  { db: 'chart', name: 'Graph view', icon: '📊', keyword: 'database chart chart' },
+  { db: 'feed', name: 'Feed view', icon: '📰', keyword: 'database feed flow' },
+  { db: 'form_editor', name: 'Form', icon: '📝', keyword: 'database form survey' },
+  { db: 'map', name: 'Harita view', icon: '🗺', keyword: 'database map map location' },
+  { operation: 'linked_db', name: 'Linked database', icon: '↗', keyword: 'linked database view connection' },
+  { dbPage: 'table', name: 'Full page database', icon: '🗃', keyword: 'database full page database page' },
+  { title: 'Advanced' },
+  { type: 'table_of_contents', name: 'Table of contents', icon: '☷', keyword: 'toc contents' },
+  { type: 'breadcrumb', name: 'Breadcrumb', icon: '›', keyword: 'breadcrumb path' },
+  { type: 'equation', name: 'Block equation', icon: '∑', keyword: 'equation math tex formula' },
+  { operation: 'sync', name: 'Synced block', icon: '⟳', keyword: 'synced block sync', description: 'Shows the same content on multiple pages' },
+  { type: 'button', name: 'Button', icon: '⏺', keyword: 'button button button automation', description: 'On click: add a block, add a row, or open a page' },
+  { operation: 'tabs', name: 'Tabs', icon: '⊟', keyword: 'tabs', description: 'Split content into tabs' },
+  { operation: 'column2', name: '2 column', icon: '⫴', keyword: 'column' },
+  { operation: 'column3', name: '3 column', icon: '⫴', keyword: 'column' },
+  { operation: 'column4', name: '4 column', icon: '⫴', keyword: 'column' },
+  { operation: 'column5', name: '5 column', icon: '⫴', keyword: 'column' },
+  { title: 'Row inside' },
+  { operation: 'mention', name: 'Mention page', icon: '@', keyword: 'mention link page' },
+  { operation: 'date', name: 'Today\'s date', icon: '📅', keyword: 'date date today' },
+  { operation: 'ieq', name: 'Row inside denklem', icon: '√', keyword: 'inline equation denklem' },
+  { operation: 'emoji', name: 'Emoji', icon: '😀', keyword: 'emoji' },
+  { title: 'Color' },
+  ...COLORS.map(([k, label]) => ({ color: k, name: label + ' text', ikonHtml: `<span class="color-sample color-${k}">A</span>`, icon: 'A', keyword: 'color color ' + k })),
+  ...COLORS.filter(([k]) => k !== 'default').map(([k, label]) => ({ color: k + '_background', name: label + ' background', ikonHtml: `<span class="color-sample color-${k}_background">A</span>`, icon: 'A', keyword: 'color background back color ' + k })),
 ];
 
-export const KAPAKLAR = ['grad:1', 'grad:2', 'grad:3', 'grad:4', 'grad:5', 'grad:6', 'renk:red', 'renk:yellow', 'renk:blue', 'renk:green'];
+export const COVERS = ['grad:1', 'grad:2', 'grad:3', 'grad:4', 'grad:5', 'grad:6', 'color:red', 'color:yellow', 'color:blue', 'color:green'];
 
-// depo yardimcilari (diger moduller de kullanir)
+// store helpers (other modules use them too)
 
-const klon = x => JSON.parse(JSON.stringify(x ?? null));
+const clone = x => JSON.parse(JSON.stringify(x ?? null));
 
-export function listeYeri(id) {
+export function listPlace(id) {
   const b = B[id];
-  if (b.parent_table === 'space') return { table: 'space', id: b.parent_id, path: ['pages'], liste: durum.space.pages };
+  if (b.parent_table === 'space') return { table: 'space', id: b.parent_id, path: ['pages'], list: appState.space.pages };
   const p = B[b.parent_id];
-  return { table: 'block', id: b.parent_id, path: ['content'], liste: p ? (p.content ||= []) : [] };
+  return { table: 'block', id: b.parent_id, path: ['content'], list: p ? (p.content ||= []) : [] };
 }
-function listedenCikar(liste, id) { const i = liste.indexOf(id); if (i >= 0) liste.splice(i, 1); }
-function listeyeEkle(liste, id, { after, before, basa } = {}) {
-  listedenCikar(liste, id);
-  if (before) { const i = liste.indexOf(before); liste.splice(i < 0 ? 0 : i, 0, id); }
-  else if (basa) liste.unshift(id);
-  else if (after) { const i = liste.indexOf(after); liste.splice(i < 0 ? liste.length : i + 1, 0, id); }
-  else liste.push(id);
+function removeFromList(list, id) { const i = list.indexOf(id); if (i >= 0) list.splice(i, 1); }
+function addToList(list, id, { after, before, basa: toStart } = {}) {
+  removeFromList(list, id);
+  if (before) { const i = list.indexOf(before); list.splice(i < 0 ? 0 : i, 0, id); }
+  else if (toStart) list.unshift(id);
+  else if (after) { const i = list.indexOf(after); list.splice(i < 0 ? list.length : i + 1, 0, id); }
+  else list.push(id);
 }
-const listeHedefi = (ebeveynId, tablo) => tablo === 'space' ? ['space', ['pages']] : ['block', ['content']];
-function listeEkleOp(tablo, ebeveynId, yol, id, { after, before, basa } = {}) {
-  if (before) return op.listBefore(tablo, ebeveynId, yol, id, before);
-  if (basa) return op.listBefore(tablo, ebeveynId, yol, id);
-  return op.listAfter(tablo, ebeveynId, yol, id, after);
+const listTarget = (parentId, table) => table === 'space' ? ['space', ['pages']] : ['block', ['content']];
+function listAddOp(table, parentId, urlPath, id, { after, before, basa: toStart } = {}) {
+  if (before) return op.listBefore(table, parentId, urlPath, id, before);
+  if (toStart) return op.listBefore(table, parentId, urlPath, id);
+  return op.listAfter(table, parentId, urlPath, id, after);
 }
 
-export function blokOlusturOps(ebeveynId, { tip = 'text', rt = [], format = {}, konum = {}, ebeveynTablo = 'block', id = yeniId(), ekstra = {}, ozellik = {} } = {}) {
-  const properties = { title: rt, ...ozellik };
+export function createBlockOps(parentId, { type = 'text', rt = [], format = {}, placeInfo: position = {}, parentTable = 'block', id = newId(), extras: extra = {}, property = {} } = {}) {
+  const properties = { title: rt, ...property };
   const b = {
-    id, type: tip, properties, content: [], format, parent_id: ebeveynId, parent_table: ebeveynTablo,
-    alive: true, moved_to_trash: false, space_id: durum.spaceId, discussions: [], view_ids: [],
-    created_time: simdi(), last_edited_time: simdi(), ...ekstra,
+    id, type: type, properties, content: [], format, parent_id: parentId, parent_table: parentTable,
+    alive: true, moved_to_trash: false, space_id: appState.spaceId, discussions: [], view_ids: [],
+    created_time: now(), last_edited_time: now(), ...extra,
   };
   B[id] = b;
-  const liste = ebeveynTablo === 'space' ? durum.space.pages : (B[ebeveynId].content ||= []);
-  listeyeEkle(liste, id, konum);
-  const [tablo, yol] = listeHedefi(ebeveynId, ebeveynTablo);
+  const list = parentTable === 'space' ? appState.space.pages : (B[parentId].content ||= []);
+  addToList(list, id, position);
+  const [table, urlPath] = listTarget(parentId, parentTable);
   return {
     id,
     ops: [
-      op.set('block', id, [], { type: tip, properties: klon(properties), format: klon(format), content: [], parent_id: ebeveynId, parent_table: ebeveynTablo, ...ekstra }),
-      listeEkleOp(tablo, ebeveynId, yol, id, konum),
+      op.set('block', id, [], { type: type, properties: clone(properties), format: clone(format), content: [], parent_id: parentId, parent_table: parentTable, ...extra }),
+      listAddOp(table, parentId, urlPath, id, position),
     ],
   };
 }
 
-export function blokSilOps(id) {
-  const y = listeYeri(id);
-  listedenCikar(y.liste, id);
+export function deleteBlockOps(id) {
+  const y = listPlace(id);
+  removeFromList(y.list, id);
   B[id].alive = false;
-  return [op.listRemove(y.table, y.id, y.path, id), op.set('block', id, ['alive'], 0), ...sutunTemizleOps(y.id)];
+  return [op.listRemove(y.table, y.id, y.path, id), op.set('block', id, ['alive'], 0), ...clearColumnOps(y.id)];
 }
 
-export function copeTasiOps(id) {
+export function trashMoveOps(id) {
   B[id].moved_to_trash = true;
-  return [op.set('block', id, ['moved_to_trash'], 1), op.set('block', id, ['trashed_time'], simdi())];
+  return [op.set('block', id, ['moved_to_trash'], 1), op.set('block', id, ['trashed_time'], now())];
 }
 
-export function tasimaOps(id, hedefId, hedefTablo = 'block', konum = {}) {
+export function moveOps(id, targetId, targetTable = 'block', position = {}) {
   const b = B[id];
-  const eski = listeYeri(id);
-  const ops = [op.listRemove(eski.table, eski.id, eski.path, id)];
-  listedenCikar(eski.liste, id);
-  if (b.parent_id !== hedefId) ops.push(op.set('block', id, ['parent_id'], hedefId));
-  if ((b.parent_table || 'block') !== hedefTablo) ops.push(op.set('block', id, ['parent_table'], hedefTablo));
-  b.parent_id = hedefId;
-  b.parent_table = hedefTablo;
-  const liste = hedefTablo === 'space' ? durum.space.pages : (B[hedefId].content ||= []);
-  listeyeEkle(liste, id, konum);
-  const [tablo, yol] = listeHedefi(hedefId, hedefTablo);
-  ops.push(listeEkleOp(tablo, hedefId, yol, id, konum));
-  ops.push(...sutunTemizleOps(eski.id));
+  const old = listPlace(id);
+  const ops = [op.listRemove(old.table, old.id, old.path, id)];
+  removeFromList(old.list, id);
+  if (b.parent_id !== targetId) ops.push(op.set('block', id, ['parent_id'], targetId));
+  if ((b.parent_table || 'block') !== targetTable) ops.push(op.set('block', id, ['parent_table'], targetTable));
+  b.parent_id = targetId;
+  b.parent_table = targetTable;
+  const list = targetTable === 'space' ? appState.space.pages : (B[targetId].content ||= []);
+  addToList(list, id, position);
+  const [table, urlPath] = listTarget(targetId, targetTable);
+  ops.push(listAddOp(table, targetId, urlPath, id, position));
+  ops.push(...clearColumnOps(old.id));
   return ops;
 }
 
-// Bos kalan sutunu kaldir; tek sutun kalirsa sutun duzenini coz.
-function sutunTemizleOps(ebeveynId) {
-  const sutun = B[ebeveynId];
-  if (!sutun || sutun.type !== 'column' || canli(sutun.content).length) return [];
+// Remove the empty column; if only one column remains, resolve the column layout.
+function clearColumnOps(parentId) {
+  const column = B[parentId];
+  if (!column || column.type !== 'column' || live(column.content).length) return [];
   const ops = [];
-  const liste = B[sutun.parent_id];
-  if (!liste) return ops;
-  listedenCikar(liste.content, sutun.id);
-  sutun.alive = false;
-  ops.push(op.listRemove('block', liste.id, ['content'], sutun.id), op.set('block', sutun.id, ['alive'], 0));
-  const kalan = canli(liste.content);
-  if (kalan.length <= 1) {
-    let son = liste.id;
-    if (kalan.length === 1) {
-      for (const c of [...canli(B[kalan[0]].content)]) {
-        ops.push(...tasimaOps(c, liste.parent_id, liste.parent_table || 'block', { after: son }));
-        son = c;
+  const list = B[column.parent_id];
+  if (!list) return ops;
+  removeFromList(list.content, column.id);
+  column.alive = false;
+  ops.push(op.listRemove('block', list.id, ['content'], column.id), op.set('block', column.id, ['alive'], 0));
+  const remaining = live(list.content);
+  if (remaining.length <= 1) {
+    let lastItem = list.id;
+    if (remaining.length === 1) {
+      for (const c of [...live(B[remaining[0]].content)]) {
+        ops.push(...moveOps(c, list.parent_id, list.parent_table || 'block', { after: lastItem }));
+        lastItem = c;
       }
-      B[kalan[0]].alive = false;
-      ops.push(op.set('block', kalan[0], ['alive'], 0));
+      B[remaining[0]].alive = false;
+      ops.push(op.set('block', remaining[0], ['alive'], 0));
     }
-    const y = listeYeri(liste.id);
-    listedenCikar(y.liste, liste.id);
-    liste.alive = false;
-    ops.push(op.listRemove(y.table, y.id, y.path, liste.id), op.set('block', liste.id, ['alive'], 0));
+    const y = listPlace(list.id);
+    removeFromList(y.list, list.id);
+    list.alive = false;
+    ops.push(op.listRemove(y.table, y.id, y.path, list.id), op.set('block', list.id, ['alive'], 0));
   }
   return ops;
 }
 
-const canli = ids => (ids || []).filter(i => B[i] && B[i].alive !== false && !B[i].moved_to_trash);
+const live = ids => (ids || []).filter(i => B[i] && B[i].alive !== false && !B[i].moved_to_trash);
 
-export async function sayfaYukle(id) {
-  const v = await istek('/page/' + id + '?ziyaret=0');
-  depola(v.bloklar);
+export async function loadPage(id) {
+  const v = await request('/page/' + id + '?ziyaret=0');
+  storeLocal(v.bloklar);
   return v;
 }
 
-// Derin kopya (sayfa cogaltma, sablondan olusturma, blok cogaltma).
-export async function kopyalaOps(id, hedefId, hedefTablo, konum, { sablon = false } = {}) {
+// Deep copy (page duplication, creating from template, block duplication).
+export async function copyOps(id, targetId, targetTable, position, { template = false } = {}) {
   const ops = [];
-  async function kopya(eskiId, ebeveyn, tablo, k) {
-    const e = B[eskiId];
+  async function copy(oldId, parent, table, k) {
+    const e = B[oldId];
     if (!e || e.alive === false || e.moved_to_trash) return null;
-    const ekstra = {};
-    let sonra = null;
+    const extra = {};
+    let laterOn = null;
     if (e.collection_id && (e.type === 'collection_view' || e.type === 'collection_view_page')) {
-      const hazir = await dbKopyaHazirla(e);
-      sonra = hazir._sonra;
-      ekstra.collection_id = hazir.collection_id;
-      ekstra.view_ids = hazir.view_ids;
+      const ready = await prepareDbCopy(e);
+      laterOn = ready._after;
+      extra.collection_id = ready.collection_id;
+      extra.view_ids = ready.view_ids;
     }
-    const format = klon(e.format || {});
-    const r = blokOlusturOps(ebeveyn, {
-      tip: e.type, rt: klon(e.properties?.title || []), format, ebeveynTablo: tablo, konum: k, ekstra,
-      ozellik: Object.fromEntries(Object.entries(e.properties || {}).filter(([a]) => a !== 'title').map(([a, v]) => [a, klon(v)])),
+    const format = clone(e.format || {});
+    const r = createBlockOps(parent, {
+      type: e.type, rt: clone(e.properties?.title || []), format, parentTable: table, placeInfo: k, extras: extra,
+      property: Object.fromEntries(Object.entries(e.properties || {}).filter(([a]) => a !== 'title').map(([a, v]) => [a, clone(v)])),
     });
-    ops.push(...r.ops, ...(sonra ? sonra(r.id) : []));
-    let son = null;
-    for (const c of canli(e.content)) {
-      const y = await kopya(c, r.id, 'block', son ? { after: son } : {});
-      if (y) son = y;
+    ops.push(...r.ops, ...(laterOn ? laterOn(r.id) : []));
+    let lastItem = null;
+    for (const c of live(e.content)) {
+      const y = await copy(c, r.id, 'block', lastItem ? { after: lastItem } : {});
+      if (y) lastItem = y;
     }
     return r.id;
   }
-  const yeni = await kopya(id, hedefId, hedefTablo, konum);
-  if (sablon && B[yeni]) B[yeni].is_template = false;
-  return { id: yeni, ops };
+  const newItem = await copy(id, targetId, targetTable, position);
+  if (template && B[newItem]) B[newItem].is_template = false;
+  return { id: newItem, ops };
 }
 
-async function dbKopyaHazirla(e) {
-  const gorunumler = [];
-  let sema = {}, ad = '';
+async function prepareDbCopy(e) {
+  const views = [];
+  let schemaDef = {}, label = '';
   for (const g of e.view_ids || []) {
     try {
-      const v = await istek(`/collection/${e.collection_id}/view/${g}`);
-      sema = v.koleksiyon.schema; ad = v.koleksiyon.name;
-      gorunumler.push(v.gorunum);
-    } catch { /* silinmis gorunum */ }
+      const v = await request(`/collection/${e.collection_id}/view/${g}`);
+      schemaDef = v.collection.schema; label = v.collection.name;
+      views.push(v.view);
+    } catch { /* deleted view */ }
   }
-  const kid = yeniId();
-  const yeniGorunumler = gorunumler.map(() => yeniId());
+  const newCollectionKey = newId();
+  const newViews = views.map(() => newId());
   return {
-    collection_id: kid,
-    view_ids: yeniGorunumler,
-    _sonra: blokId => [
-      op.set('collection', kid, [], { name: ad, schema: sema, parent_id: blokId, parent_table: 'block' }),
-      ...gorunumler.map((g, i) => op.set('collection_view', yeniGorunumler[i], [], {
-        type: g.type, name: g.name, format: g.format, query2: g.query2, parent_id: blokId, parent_table: 'block',
+    collection_id: newCollectionKey,
+    view_ids: newViews,
+    _after: blockId => [
+      op.set('collection', newCollectionKey, [], { name: label, schema: schemaDef, parent_id: blockId, parent_table: 'block' }),
+      ...views.map((g, i) => op.set('collection_view', newViews[i], [], {
+        type: g.type, name: g.name, format: g.format, query2: g.query2, parent_id: blockId, parent_table: 'block',
       })),
     ],
   };
 }
 
-// markdown -> blok listesi
+// markdown -> block list
 
-export function mdSatirIci(s) {
+export function mdRowInner(s) {
   const out = [];
   const re = /(\*\*([^*]+)\*\*)|(~~([^~]+)~~)|(`([^`]+)`)|(\*([^*]+)\*)|(_([^_]+)_)|(\[\[([^\]]+)\]\])|(\[([^\]]+)\]\(([^)\s]+)\))/g;
-  let son = 0, m;
+  let lastItem = 0, m;
   while ((m = re.exec(s))) {
-    if (m.index > son) out.push([s.slice(son, m.index)]);
+    if (m.index > lastItem) out.push([s.slice(lastItem, m.index)]);
     if (m[1]) out.push([m[2], [['b']]]);
     else if (m[3]) out.push([m[4], [['s']]]);
     else if (m[5]) out.push([m[6], [['c']]]);
     else if (m[7]) out.push([m[8], [['i']]]);
     else if (m[9]) out.push([m[10], [['i']]]);
     else if (m[11]) {
-      const ad = m[12].split('|')[0].trim().toLocaleLowerCase('tr');
-      const bulunan = [...durum.sayfalar.values()].find(p => p.baslik.toLocaleLowerCase('tr') === ad);
-      out.push(bulunan ? ['‣', [['p', bulunan.id]]] : [m[12]]);
+      const label = m[12].split('|')[0].trim().toLocaleLowerCase('tr');
+      const found = [...appState.pages.values()].find(p => p.title.toLocaleLowerCase('tr') === label);
+      out.push(found ? ['‣', [['p', found.id]]] : [m[12]]);
     } else if (m[13]) out.push([m[14], [['a', m[15]]]]);
-    son = re.lastIndex;
+    lastItem = re.lastIndex;
   }
-  if (son < s.length) out.push([s.slice(son)]);
-  return rtBirlestir(out);
+  if (lastItem < s.length) out.push([s.slice(lastItem)]);
+  return rtMerge(out);
 }
 
-export function mdBloklar(metin) {
+export function mdBlocks(text) {
   const out = [];
-  let kod = null;
-  for (const ham of metin.replace(/\r/g, '').split('\n')) {
-    if (kod) {
-      if (/^\s*```/.test(ham)) { out.push({ tip: 'code', rt: [[kod.satirlar.join('\n')]], format: { code_language: kod.dil || 'plain' }, girinti: 0 }); kod = null; }
-      else kod.satirlar.push(ham);
+  let codeText = null;
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    if (codeText) {
+      if (/^\s*```/.test(raw)) { out.push({ type: 'code', rt: [[codeText.rows.join('\n')]], format: { code_language: codeText.language || 'plain' }, nestLevel: 0 }); codeText = null; }
+      else codeText.rows.push(raw);
       continue;
     }
-    const km = /^\s*```(\w*)/.exec(ham);
-    if (km) { kod = { dil: km[1], satirlar: [] }; continue; }
-    if (!ham.trim()) continue;
-    const girinti = Math.floor(ham.match(/^\s*/)[0].replace(/\t/g, '  ').length / 2);
-    const t = ham.trim();
+    const km = /^\s*```(\w*)/.exec(raw);
+    if (km) { codeText = { language: km[1], rows: [] }; continue; }
+    if (!raw.trim()) continue;
+    const indent = Math.floor(raw.match(/^\s*/)[0].replace(/\t/g, '  ').length / 2);
+    const t = raw.trim();
     let m;
-    const ekle = (tip, rt, format = {}) => out.push({ tip, rt, format, girinti });
-    if ((m = /^(#{1,4})\s+(.*)/.exec(t))) ekle('heading' + m[1].length, mdSatirIci(m[2]));
-    else if ((m = /^[-*+]\s+\[( |x|X)\]\s*(.*)/.exec(t))) ekle('todo', mdSatirIci(m[2]), { checked: m[1] !== ' ' });
-    else if ((m = /^[-*+]\s+(.*)/.exec(t))) ekle('bulleted_list', mdSatirIci(m[1]));
-    else if ((m = /^\d+[.)]\s+(.*)/.exec(t))) ekle('numbered_list', mdSatirIci(m[1]));
-    else if ((m = /^>\s?(.*)/.exec(t))) ekle('quote', mdSatirIci(m[1]));
-    else if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) ekle('divider', []);
-    else if ((m = /^!\[([^\]]*)\]\(([^)\s]+)\)/.exec(t))) ekle('image', m[1] ? [[m[1]]] : [], { display_source: m[2] });
-    else if ((m = /^\$\$(.+)\$\$$/.exec(t))) ekle('equation', [[m[1]]]);
-    else ekle('text', mdSatirIci(t));
+    const add = (type, rt, format = {}) => out.push({ type, rt, format, nestLevel: indent });
+    if ((m = /^(#{1,4})\s+(.*)/.exec(t))) add('heading' + m[1].length, mdRowInner(m[2]));
+    else if ((m = /^[-*+]\s+\[( |x|X)\]\s*(.*)/.exec(t))) add('todo', mdRowInner(m[2]), { checked: m[1] !== ' ' });
+    else if ((m = /^[-*+]\s+(.*)/.exec(t))) add('bulleted_list', mdRowInner(m[1]));
+    else if ((m = /^\d+[.)]\s+(.*)/.exec(t))) add('numbered_list', mdRowInner(m[1]));
+    else if ((m = /^>\s?(.*)/.exec(t))) add('quote', mdRowInner(m[1]));
+    else if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) add('divider', []);
+    else if ((m = /^!\[([^\]]*)\]\(([^)\s]+)\)/.exec(t))) add('image', m[1] ? [[m[1]]] : [], { display_source: m[2] });
+    else if ((m = /^\$\$(.+)\$\$$/.exec(t))) add('equation', [[m[1]]]);
+    else add('text', mdRowInner(t));
   }
-  if (kod) out.push({ tip: 'code', rt: [[kod.satirlar.join('\n')]], format: { code_language: kod.dil || 'plain' }, girinti: 0 });
+  if (codeText) out.push({ type: 'code', rt: [[codeText.rows.join('\n')]], format: { code_language: codeText.language || 'plain' }, nestLevel: 0 });
   return out;
 }
 
-// Blok listesini ebeveyne ekler; girintiye gore ic ice yerlestirir.
-export function bloklarEkleOps(ebeveynId, konum, liste) {
+// Adds the block list to the parent; places it inside based on the indent.
+export function blocksAddOps(parentId, position, list) {
   const ops = [];
-  const yigin = [{ ebeveyn: ebeveynId, son: null, girinti: -1, ilk: true }];
-  const idler = [];
-  for (const o of liste) {
-    while (yigin.length > 1 && o.girinti <= yigin[yigin.length - 1].girinti) yigin.pop();
-    const ust = yigin[yigin.length - 1];
-    const k = ust.ilk && ust.ebeveyn === ebeveynId ? konum : (ust.son ? { after: ust.son } : {});
-    const r = blokOlusturOps(ust.ebeveyn, { tip: o.tip, rt: o.rt, format: o.format || {}, konum: k, ozellik: o.ozellik || {} });
+  const stack = [{ parent: parentId, last_time: null, nestLevel: -1, first: true }];
+  const idleIds = [];
+  for (const o of list) {
+    while (stack.length > 1 && o.nestLevel <= stack[stack.length - 1].nestLevel) stack.pop();
+    const headerBar = stack[stack.length - 1];
+    const k = headerBar.first && headerBar.parent === parentId ? position : (headerBar.last_time ? { after: headerBar.last_time } : {});
+    const r = createBlockOps(headerBar.parent, { type: o.type, rt: o.rt, format: o.format || {}, placeInfo: k, property: o.property || {} });
     ops.push(...r.ops);
-    idler.push(r.id);
-    ust.son = r.id;
-    if (ust.ebeveyn === ebeveynId) { ust.ilk = false; }
-    if (COCUK_ALABILIR.has(o.tip) || o.tip === 'table') yigin.push({ ebeveyn: r.id, son: null, girinti: o.girinti, ilk: false });
+    idleIds.push(r.id);
+    headerBar.last_time = r.id;
+    if (headerBar.parent === parentId) { headerBar.first = false; }
+    if (CAN_HAVE_CHILDREN.has(o.type) || o.type === 'table') stack.push({ parent: r.id, last_time: null, nestLevel: o.nestLevel, first: false });
   }
-  return { ops, idler };
+  return { ops, idler: idleIds };
 }
 
-export function sayfaMarkdown(id, derinlik = 0) {
+export function pageMarkdown(id, depth = 0) {
   const b = B[id];
   if (!b) return '';
-  const satirlar = [];
-  const yaz = (cid, d) => {
+  const rows = [];
+  const write = (cid, d) => {
     const c = B[cid];
     if (!c || c.alive === false) return;
-    const t = rtMetin(c.properties?.title);
+    const t = rtText(c.properties?.title);
     const g = '  '.repeat(d);
     const s = {
       heading1: `# ${t}`, heading2: `## ${t}`, heading3: `### ${t}`, heading4: `#### ${t}`, bulleted_list: `${g}- ${t}`,
       numbered_list: `${g}1. ${t}`, todo: `${g}- [${c.format?.checked ? 'x' : ' '}] ${t}`, quote: `> ${t}`,
       divider: '---', code: '```' + (c.format?.code_language || '') + '\n' + t + '\n```', toggle: `${g}- ${t}`,
-      callout: `> ${c.format?.page_icon || '💡'} ${t}`, equation: `$$${t}$$`, page: `[${t}]`, alias: `[↗ ${c.format?.alias_pointer?.id ? sayfaAdi(c.format.alias_pointer.id).baslik : ''}]`,
+      callout: `> ${c.format?.page_icon || '💡'} ${t}`, equation: `$$${t}$$`, page: `[${t}]`, alias: `[↗ ${c.format?.alias_pointer?.id ? pageName(c.format.alias_pointer.id).title : ''}]`,
       image: `![${t}](${c.format?.display_source || ''})`,
     }[c.type] ?? (g + t);
-    satirlar.push(s);
-    if (c.type !== 'page') canli(c.content).forEach(x => yaz(x, LISTE_TIPLERI.has(c.type) ? d + 1 : d));
+    rows.push(s);
+    if (c.type !== 'page') live(c.content).forEach(x => write(x, LIST_TYPES.has(c.type) ? d + 1 : d));
   };
-  canli(b.content).forEach(x => yaz(x, derinlik));
-  return satirlar.join('\n');
+  live(b.content).forEach(x => write(x, depth));
+  return rows.join('\n');
 }
 
-const toggleAcik = id => localStorage.getItem('toggle:' + id) === '1';
-const metinYaz = (m, rt) => { m.innerHTML = rtHtml(rt) + (rtMetin(rt).endsWith('\n') ? '<br>' : ''); m.classList.toggle('bos', !rtUzunluk(rt)); };
-const romen = n => ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'][(n - 1) % 10];
-const harf = n => String.fromCharCode(96 + ((n - 1) % 26) + 1);
+const toggleOpen = id => localStorage.getItem('toggle:' + id) === '1';
+const textWrite = (m, rt) => { m.innerHTML = rtHtml(rt) + (rtText(rt).endsWith('\n') ? '<br>' : ''); m.classList.toggle('empty', !rtLength(rt)); };
+const roman = n => ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'][(n - 1) % 10];
+const letter = n => String.fromCharCode(96 + ((n - 1) % 26) + 1);
 const youtube = u => { const m = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(u || ''); return m ? `https://www.youtube.com/embed/${m[1]}` : null; };
-const boyutYaz = n => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const sizeWrite = n => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 
-export function kapakStili(k) {
+export function coverStyle(k) {
   if (!k) return '';
   if (k.startsWith('grad:')) return '';
-  if (k.startsWith('renk:')) return '';
+  if (k.startsWith('color:')) return '';
   return `background-image:url("${encodeURI(k)}")`;
 }
-export const kapakSinifi = k => k && (k.startsWith('grad:') ? 'kapak-grad' + k.slice(5) : k.startsWith('renk:') ? 'kapak-renk-' + k.slice(5) : '');
+export const coverClass = k => k && (k.startsWith('grad:') ? 'cover-grad' + k.slice(5) : k.startsWith('color:') ? 'cover-color-' + k.slice(5) : '');
 
-export async function dosyaYukle(dosya) {
+export async function fileLoad(file) {
   const form = new FormData();
-  form.append('dosya', dosya);
-  return istek('/yukle', { method: 'POST', form });
+  form.append('file', file);
+  return request('/upload', { method: 'POST', form });
 }
 
-// Sayfa
-export class Sayfa {
-  constructor(kap, { peek = false } = {}) {
-    this.kap = kap;
+// Page
+export class Page {
+  constructor(holder, { peek = false } = {}) {
+    this.shell = holder;
     this.peek = peek;
-    this.kokId = null;
-    this.veri = null;
-    this.secili = [];
-    this.dbler = new Map();
+    this.rootId = null;
+    this.data = null;
+    this.selected = [];
+    this.databases = new Map();
     this.slash = null;
-    this.bahset = null;
-    this.acikMenu = null;
-    const d = (ad, f) => kap.addEventListener(ad, f.bind(this));
-    d('keydown', this.tus);
-    d('input', this.girdi);
-    d('paste', this.yapistir);
-    d('click', this.tik);
-    d('focusin', this.odakGeldi);
-    d('focusout', this.odakGitti);
-    d('mousedown', this.fareBas);
-    d('dragstart', this.surukleBasla);
-    d('dragover', this.surukleUstunde);
-    d('drop', this.birak);
-    d('dragend', this.surukleBitti);
-    d('contextmenu', this.sagTik);
-    document.addEventListener('selectionchange', () => this.secimDegisti());
-    olay.addEventListener('baslik', e => this.baslikYansit(e.detail));
+    this.mentionMenu = null;
+    this.openMenu = null;
+    const d = (label, f) => holder.addEventListener(label, f.bind(this));
+    d('keydown', this.pressedKey);
+    d('input', this.inputValue);
+    d('paste', this.paste);
+    d('click', this.click);
+    d('focusin', this.focusEntered);
+    d('focusout', this.focusLeft);
+    d('mousedown', this.mouseDown);
+    d('dragstart', this.dragBegin);
+    d('dragover', this.dragOver);
+    d('drop', this.drop);
+    d('dragend', this.dragEnd);
+    d('contextmenu', this.rightClick);
+    document.addEventListener('selectionchange', () => this.selectionChange());
+    event.addEventListener('title', e => this.titleYansit(e.detail));
   }
 
-  get kok() { return B[this.kokId]; }
-  get kilitli() { return !!this.kok?.format?.block_locked; }
+  get root() { return B[this.rootId]; }
+  get locked() { return !!this.root?.format?.block_locked; }
 
-  async ac(id, { blokId } = {}) {
-    this.menuKapat();
-    this.aracKapat();
-    const v = await istek('/page/' + id);
-    depola(v.bloklar);
-    this.kokId = v.kok;
-    this.veri = v;
-    this.secili = [];
-    this.ciz();
-    if (blokId) this.blogaGit(blokId);
+  async openIt(id, { blockId } = {}) {
+    this.menuClose();
+    this.toolClose();
+    const v = await request('/page/' + id);
+    storeLocal(v.bloklar);
+    this.rootId = v.root;
+    this.data = v;
+    this.selected = [];
+    this.drawAll();
+    if (blockId) this.goToBlock(blockId);
     return v;
   }
 
-  async yenile() {
-    if (!this.kokId) return;
-    const kaydir = this.kap.scrollTop;
-    const odak = document.activeElement?.closest?.('.metin[data-id]');
-    const odakBilgi = odak && this.kap.contains(odak) ? { id: odak.dataset.id, c: imlecAl(odak) } : null;
-    try { await this.ac(this.kokId); } catch { return; }
-    this.kap.scrollTop = kaydir;
-    if (odakBilgi) this.odakla(odakBilgi.id, odakBilgi.c ?? 'son');
+  async refresh() {
+    if (!this.rootId) return;
+    const scroll = this.shell.scrollTop;
+    const focusRing = document.activeElement?.closest?.('.text[data-id]');
+    const focusInfo = focusRing && this.shell.contains(focusRing) ? { id: focusRing.dataset.id, c: getCaret(focusRing) } : null;
+    try { await this.openIt(this.rootId); } catch { return; }
+    this.shell.scrollTop = scroll;
+    if (focusInfo) this.focusTo(focusInfo.id, focusInfo.c ?? 'last_time');
   }
 
-  // cizim
-  ciz() {
-    const b = this.kok;
+  // drawing
+  drawAll() {
+    const b = this.root;
     const f = b.format || {};
-    this.kap.innerHTML = '';
-    this.dbler.clear();
-    const sayfa = h('div', {
-      class: 'sayfa' + (f.page_full_width ? ' genis' : '') + (f.page_small_text ? ' kucuk' : '') +
-        ' font-' + (f.page_font || 'varsayilan') + (this.kilitli ? ' kilitli' : '') + (this.peek ? ' peek-sayfa' : ''),
+    this.shell.innerHTML = '';
+    this.databases.clear();
+    const page = h('div', {
+      class: 'page' + (f.page_full_width ? ' wide' : '') + (f.page_small_text ? ' small' : '') +
+        ' font-' + (f.page_font || 'default') + (this.locked ? ' locked' : '') + (this.peek ? ' peek-page' : ''),
     });
-    if (f.page_cover) sayfa.append(this.kapakCiz(f));
-    const govde = h('div', { class: 'sayfa-govde' });
+    if (f.page_cover) page.append(this.coverDraw(f));
+    const pageBody = h('div', { class: 'page-body' });
     if (f.page_icon) {
-      govde.append(h('div', { class: 'sayfa-ikon' + (f.page_cover ? ' kapakli' : ''), text: f.page_icon, onclick: e => this.ikonDegistir(e.currentTarget) }));
+      pageBody.append(h('div', { class: 'page-icon' + (f.page_cover ? ' with-cover' : ''), text: f.page_icon, onclick: e => this.iconChange(e.currentTarget) }));
     }
-    if (!this.kilitli) {
-      govde.append(h('div', { class: 'baslik-arac' },
-        !f.page_icon && h('button', { text: '😀 İkon ekle', onclick: e => this.ikonDegistir(e.currentTarget) }),
-        !f.page_cover && h('button', { text: '🖼 Kapak ekle', onclick: () => this.formatYaz('page_cover', KAPAKLAR[Math.floor(Math.random() * 6)]) }),
-        h('button', { text: '💬 Yorum ekle', onclick: () => yay('yorum-baslat', { blokId: this.kokId }) })));
+    if (!this.locked) {
+      pageBody.append(h('div', { class: 'title-tool' },
+        !f.page_icon && h('button', { text: '😀 Add icon', onclick: e => this.iconChange(e.currentTarget) }),
+        !f.page_cover && h('button', { text: '🖼 Add cover', onclick: () => this.formatWrite('page_cover', COVERS[Math.floor(Math.random() * 6)]) }),
+        h('button', { text: '💬 Add comment', onclick: () => emit('comment-start', { blockId: this.rootId }) })));
     }
-    const baslik = h('h1', {
-      class: 'sayfa-baslik metin', contenteditable: this.kilitli ? 'false' : 'true', spellcheck: 'true',
-      'data-ph': 'Adsız', dataset: { id: b.id, baslik: '1' },
+    const title = h('h1', {
+      class: 'page-title text', contenteditable: this.locked ? 'false' : 'true', spellcheck: 'true',
+      'data-ph': 'Untitled', dataset: { id: b.id, title: '1' },
     });
-    metinYaz(baslik, b.properties?.title);
-    if (b.is_template && this.veri.satir) {
-      govde.append(h('div', { class: 'sablon-bant' },
+    textWrite(title, b.properties?.title);
+    if (b.is_template && this.data.row) {
+      pageBody.append(h('div', { class: 'template-banner' },
         h('span', { text: '📋' }),
-        h('span', { text: `"${this.veri.satir.koleksiyon.name || 'Veritabanı'}" şablonunu düzenliyorsunuz. ` }),
-        h('span', { class: 'soluk', text: 'Başlıkta {{bugun}} ve {{saat}} kullanılabilir; kayıt oluşunca o günün tarihine dönüşür.' })));
+        h('span', { text: `You are editing the template for "${this.data.row.collection.name || 'Database'}". ` }),
+        h('span', { class: 'muted', text: 'Use {{today}} and {{time}} in the title; they become the creation date and time of each record.' })));
     }
-    govde.append(baslik);
-    if (this.veri.satir) govde.append(satirOzellikleri(this.veri.satir, b.id, () => this.yenile()));
-    this.geriBaglantiKap = h('div', { class: 'geri-baglantilar' });
-    this.yorumKap = h('div', { class: 'sayfa-yorumlari' });
-    govde.append(this.geriBaglantiKap, this.yorumKap);
+    pageBody.append(title);
+    if (this.data.row) pageBody.append(rowProperties(this.data.row, b.id, () => this.refresh()));
+    this.backlinkContainer = h('div', { class: 'back-links' });
+    this.commentContainer = h('div', { class: 'page-comments' });
+    pageBody.append(this.backlinkContainer, this.commentContainer);
 
     if (b.type === 'collection_view_page') {
-      const kap = h('div', { class: 'db-tam' });
-      govde.append(kap);
-      this.dbKur(kap, b.id, true);
+      const holder = h('div', { class: 'db-full' });
+      pageBody.append(holder);
+      this.dbSetup(holder, b.id, true);
     } else {
-      const bloklar = h('div', { class: 'bloklar', dataset: { ebeveyn: b.id } });
-      this.cocuklariDoldur(bloklar, b.id, 0);
-      govde.append(bloklar);
-      if (!canli(b.content).length && !this.kilitli) govde.append(h('div', { class: 'bos-ipucu', text: 'Blok eklemek için / tuşuna basın', onclick: () => this.sonaTikla() }));
-      govde.append(h('div', { class: 'sayfa-sonu', onclick: () => this.sonaTikla() }));
+      const blocks = h('div', { class: 'blocks', dataset: { parent: b.id } });
+      this.fillChildren(blocks, b.id, 0);
+      pageBody.append(blocks);
+      if (!live(b.content).length && !this.locked) pageBody.append(h('div', { class: 'empty-hint', text: 'Press / to add a block', onclick: () => this.clickLast() }));
+      pageBody.append(h('div', { class: 'page-end', onclick: () => this.clickLast() }));
     }
-    sayfa.append(govde);
-    this.kap.append(sayfa);
-    this.geriBaglantilar();
-    yay('sayfa-cizildi', { sayfa: this });
+    page.append(pageBody);
+    this.shell.append(page);
+    this.backlinks();
+    emit('page-drawn', { page: this });
   }
 
-  kapakCiz(f) {
-    const k = h('div', { class: 'kapak ' + kapakSinifi(f.page_cover), style: kapakStili(f.page_cover) });
+  coverDraw(f) {
+    const k = h('div', { class: 'cover ' + coverClass(f.page_cover), style: coverStyle(f.page_cover) });
     if (f.page_cover_position !== undefined) k.style.backgroundPositionY = (f.page_cover_position * 100) + '%';
-    if (!this.kilitli) {
-      k.append(h('div', { class: 'kapak-arac' },
-        h('button', { text: 'Kapağı değiştir', onclick: e => this.kapakSec(e.currentTarget) }),
-        !f.page_cover.startsWith('grad:') && !f.page_cover.startsWith('renk:') ? h('button', { text: 'Konumlandır', onclick: e => this.kapakKonumla(k, e.currentTarget) }) : null,
-        h('button', { text: 'Kaldır', onclick: () => this.formatYaz('page_cover', null) })));
+    if (!this.locked) {
+      k.append(h('div', { class: 'cover-tool' },
+        h('button', { text: 'Change cover', onclick: e => this.coverSelect(e.currentTarget) }),
+        !f.page_cover.startsWith('grad:') && !f.page_cover.startsWith('color:') ? h('button', { text: 'Reposition', onclick: e => this.coverPosition(k, e.currentTarget) }) : null,
+        h('button', { text: 'Remove', onclick: () => this.formatWrite('page_cover', null) })));
     }
     return k;
   }
 
-  kapakSec(hedef) {
-    const izgara = h('div', { class: 'kapak-izgara' });
-    const sec = v => { p.kapat(); this.formatYaz('page_cover', v); };
-    for (const k of KAPAKLAR) izgara.append(h('button', { class: 'kapak-ornek ' + kapakSinifi(k), onclick: () => sec(k) }));
-    const dosya = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
-    dosya.addEventListener('change', async () => {
-      if (!dosya.files[0]) return;
-      try { const r = await dosyaYukle(dosya.files[0]); sec(r.url); } catch (e) { bildir(e.message, 'hata'); }
+  coverSelect(target) {
+    const gridEl = h('div', { class: 'cover-grid' });
+    const choice = v => { p.close(); this.formatWrite('page_cover', v); };
+    for (const k of COVERS) gridEl.append(h('button', { class: 'cover-sample ' + coverClass(k), onclick: () => choice(k) }));
+    const file = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+    file.addEventListener('change', async () => {
+      if (!file.files[0]) return;
+      try { const r = await fileLoad(file.files[0]); choice(r.url); } catch (e) { notify(e.message, 'error'); }
     });
-    const url = h('input', { class: 'giris', placeholder: 'Resim bağlantısı yapıştırın...' });
-    url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) sec(url.value.trim()); });
-    const p = popover(hedef, h('div', { class: 'kapak-secici' },
-      h('div', { class: 'menu-baslik', text: 'Renk ve geçişler' }), izgara,
-      h('div', { class: 'menu-baslik', text: 'Yükle ya da bağlantı' }),
-      h('div', { class: 'satir' }, h('button', { class: 'dugme', text: 'Dosya seç...', onclick: () => dosya.click() }), dosya), url),
-    { genislik: 380 });
+    const url = h('input', { class: 'input', placeholder: 'Paste image link...' });
+    url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) choice(url.value.trim()); });
+    const p = popover(target, h('div', { class: 'cover-picker' },
+      h('div', { class: 'menu-title', text: 'Colors and gradients' }), gridEl,
+      h('div', { class: 'menu-title', text: 'Upload ya da connection' }),
+      h('div', { class: 'row' }, h('button', { class: 'button', text: 'File select...', onclick: () => file.click() }), file), url),
+    { width: 380 });
   }
 
-  kapakKonumla(kapak, dugme) {
-    dugme.textContent = 'Kaydetmek için bırak';
-    kapak.classList.add('konumlaniyor');
-    let bas = null, deger = this.kok.format.page_cover_position ?? 0.5;
-    const asagi = e => { bas = { y: e.clientY, d: deger }; e.preventDefault(); };
-    const hareket = e => {
-      if (!bas) return;
-      deger = Math.max(0, Math.min(1, bas.d - (e.clientY - bas.y) / 300));
-      kapak.style.backgroundPositionY = (deger * 100) + '%';
+  coverPosition(coverImage, buttonEl) {
+    buttonEl.textContent = 'Drop to save';
+    coverImage.classList.add('positioning');
+    let rangeStart = null, cellValue = this.root.format.page_cover_position ?? 0.5;
+    const down = e => { rangeStart = { y: e.clientY, d: cellValue }; e.preventDefault(); };
+    const move = e => {
+      if (!rangeStart) return;
+      cellValue = Math.max(0, Math.min(1, rangeStart.d - (e.clientY - rangeStart.y) / 300));
+      coverImage.style.backgroundPositionY = (cellValue * 100) + '%';
     };
-    const yukari = () => {
-      if (!bas) return;
-      bas = null;
-      kapak.removeEventListener('mousedown', asagi);
-      removeEventListener('mousemove', hareket);
-      removeEventListener('mouseup', yukari);
-      this.formatYaz('page_cover_position', deger);
+    const up = () => {
+      if (!rangeStart) return;
+      rangeStart = null;
+      coverImage.removeEventListener('mousedown', down);
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', up);
+      this.formatWrite('page_cover_position', cellValue);
     };
-    kapak.addEventListener('mousedown', asagi);
-    addEventListener('mousemove', hareket);
-    addEventListener('mouseup', yukari);
+    coverImage.addEventListener('mousedown', down);
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
   }
 
-  async ikonDegistir(hedef) {
-    const e = await emojiSec(hedef);
+  async iconChange(target) {
+    const e = await pickEmoji(target);
     if (e === undefined) return;
-    this.formatYaz('page_icon', e);
+    this.formatWrite('page_icon', e);
   }
 
-  formatYaz(anahtar, deger, id = this.kokId) {
+  formatWrite(keyName, cellValue, id = this.rootId) {
     const b = B[id];
     b.format ||= {};
-    if (deger === null) delete b.format[anahtar]; else b.format[anahtar] = deger;
-    tx([op.set('block', id, ['format', anahtar], deger)]);
-    if (id === this.kokId) { this.ciz(); yay('agac', null); }
-    else this.blokYenile(id);
+    if (cellValue === null) delete b.format[keyName]; else b.format[keyName] = cellValue;
+    tx([op.set('block', id, ['format', keyName], cellValue)]);
+    if (id === this.rootId) { this.drawAll(); emit('tree', null); }
+    else this.refreshBlock(id);
   }
 
-  // Cizim blogu: serbest el, format.cizim = { yukseklik, cizgiler: [{ r, k, n: [[x,y],...] }] }
-  // Koordinatlar 0..1000 yatay olcekte saklanir, boylece genislik degisse de cizim bozulmaz.
-  cizimCiz(b) {
+  // Drawing block: freehand strokes, format.drawing = { yukseklik, strokes: [{ r, k, n: [[x,y],...] }] }
+  // Coordinates are stored on a 0..1000 horizontal scale so the drawing stays intact when the width changes.
+  drawingDraw(b) {
     const id = b.id;
-    const veri = () => B[id].format?.cizim || { yukseklik: 320, cizgiler: [] };
-    const tuval = h('canvas', { class: 'cizim-tuval' });
-    const renkler = ['currentColor', '#e03e3e', '#0b6e99', '#0f7b6c', '#d9730d', '#6940a5'];
-    let renk = renkler[0], kalinlik = 3, silgi = false, aktif = null;
-    const arac = h('div', { class: 'cizim-arac', contenteditable: 'false' });
-    const kaydet = () => tx([op.set('block', id, ['format', 'cizim'], veri())]);
-    const yaz = d => { B[id].format = { ...B[id].format, cizim: d }; };
-    const ciz = () => {
-      const r = tuval.getBoundingClientRect();
+    const data = () => B[id].format?.drawing || { height: 320, strokes: [] };
+    const canvas = h('canvas', { class: 'drawing-canvas' });
+    const colors = ['currentColor', '#e03e3e', '#0b6e99', '#0f7b6c', '#d9730d', '#6940a5'];
+    let colorValue = colors[0], thickness = 3, eraser = false, active = null;
+    const tool = h('div', { class: 'drawing-tool', contenteditable: 'false' });
+    const save = () => tx([op.set('block', id, ['format', 'drawing'], data())]);
+    const write = d => { B[id].format = { ...B[id].format, drawing: d }; };
+    const draw = () => {
+      const r = canvas.getBoundingClientRect();
       const dpr = devicePixelRatio || 1;
-      const d = veri();
-      tuval.width = Math.max(1, r.width * dpr); tuval.height = d.yukseklik * dpr;
-      tuval.style.height = d.yukseklik + 'px';
-      const c = tuval.getContext('2d');
+      const d = data();
+      canvas.width = Math.max(1, r.width * dpr); canvas.height = d.height * dpr;
+      canvas.style.height = d.height + 'px';
+      const c = canvas.getContext('2d');
       c.scale(dpr, dpr);
       c.lineCap = 'round'; c.lineJoin = 'round';
-      const olcek = r.width / 1000;
-      const yazi = getComputedStyle(tuval).color;
-      for (const s of d.cizgiler) {
-        c.strokeStyle = s.r === 'currentColor' ? yazi : s.r;
+      const scaleVal = r.width / 1000;
+      const text = getComputedStyle(canvas).color;
+      for (const s of d.strokes) {
+        c.strokeStyle = s.r === 'currentColor' ? text : s.r;
         c.lineWidth = s.k;
         c.beginPath();
-        s.n.forEach(([x, y], i) => (i ? c.lineTo(x * olcek, y) : c.moveTo(x * olcek, y)));
-        if (s.n.length === 1) c.lineTo(s.n[0][0] * olcek + 0.01, s.n[0][1]);
+        s.n.forEach(([x, y], i) => (i ? c.lineTo(x * scaleVal, y) : c.moveTo(x * scaleVal, y)));
+        if (s.n.length === 1) c.lineTo(s.n[0][0] * scaleVal + 0.01, s.n[0][1]);
         c.stroke();
       }
     };
-    const nokta = e => { const r = tuval.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * 1000), Math.round(e.clientY - r.top)]; };
-    if (!this.kilitli) {
-      tuval.addEventListener('pointerdown', e => {
+    const point = e => { const r = canvas.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * 1000), Math.round(e.clientY - r.top)]; };
+    if (!this.locked) {
+      canvas.addEventListener('pointerdown', e => {
         e.preventDefault();
-        tuval.setPointerCapture(e.pointerId);
-        const d = structuredClone(veri());
-        if (silgi) {
-          const [x, y] = nokta(e);
-          const once = d.cizgiler.length;
-          d.cizgiler = d.cizgiler.filter(s => !s.n.some(([a, b2]) => Math.abs(a - x) < 14 && Math.abs(b2 - y) < 10));
-          if (d.cizgiler.length !== once) { yaz(d); ciz(); kaydet(); }
+        canvas.setPointerCapture(e.pointerId);
+        const d = structuredClone(data());
+        if (eraser) {
+          const [x, y] = point(e);
+          const earlier = d.strokes.length;
+          d.strokes = d.strokes.filter(s => !s.n.some(([a, b2]) => Math.abs(a - x) < 14 && Math.abs(b2 - y) < 10));
+          if (d.strokes.length !== earlier) { write(d); draw(); save(); }
           return;
         }
-        aktif = { r: renk, k: kalinlik, n: [nokta(e)] };
-        d.cizgiler.push(aktif);
-        yaz(d);
-        ciz();
+        active = { r: colorValue, k: thickness, n: [point(e)] };
+        d.strokes.push(active);
+        write(d);
+        draw();
       });
-      tuval.addEventListener('pointermove', e => {
-        if (!aktif) return;
-        const p = nokta(e), son = aktif.n[aktif.n.length - 1];
-        if (Math.abs(p[0] - son[0]) + Math.abs(p[1] - son[1]) < 2) return;
-        aktif.n.push(p);
-        ciz();
+      canvas.addEventListener('pointermove', e => {
+        if (!active) return;
+        const p = point(e), lastItem = active.n[active.n.length - 1];
+        if (Math.abs(p[0] - lastItem[0]) + Math.abs(p[1] - lastItem[1]) < 2) return;
+        active.n.push(p);
+        draw();
       });
-      const bitir = () => { if (!aktif) return; aktif = null; kaydet(); };
-      tuval.addEventListener('pointerup', bitir);
-      tuval.addEventListener('pointercancel', bitir);
-      const secilebilir = (el, f) => { el.addEventListener('click', e => { e.stopPropagation(); f(); arac.querySelectorAll('.secili').forEach(x => x.classList.remove('secili')); el.classList.add('secili'); }); return el; };
-      arac.append(
-        ...renkler.map((r, i) => secilebilir(h('button', { class: 'cizim-renk' + (i ? '' : ' secili'), title: 'Kalem', style: { background: r === 'currentColor' ? 'var(--yazi)' : r } }), () => { renk = r; silgi = false; })),
-        h('span', { class: 'cizim-ayrac' }),
-        ...[[2, 'İnce'], [4, 'Orta'], [8, 'Kalın']].map(([k, ad]) => h('button', { class: 'cizim-kalinlik', title: ad, onclick: e => { e.stopPropagation(); kalinlik = k; arac.querySelectorAll('.cizim-kalinlik').forEach(x => x.classList.toggle('aktif', x === e.currentTarget)); } }, h('span', { style: { height: k + 'px' } }))),
-        h('span', { class: 'cizim-ayrac' }),
-        secilebilir(h('button', { class: 'cizim-dugme', text: 'Silgi', title: 'Tıklanan çizgiyi siler' }), () => { silgi = true; }),
-        h('button', { class: 'cizim-dugme', text: 'Geri', title: 'Son çizgiyi geri al', onclick: e => { e.stopPropagation(); const d = structuredClone(veri()); d.cizgiler.pop(); yaz(d); ciz(); kaydet(); } }),
-        h('button', { class: 'cizim-dugme', text: 'Temizle', onclick: e => { e.stopPropagation(); const d = { ...veri(), cizgiler: [] }; yaz(d); ciz(); kaydet(); } }),
-        h('span', { class: 'bosluk' }),
-        h('button', { class: 'cizim-dugme', text: '↕ Yükseklik', title: 'Tuvali uzat / kısalt', onclick: e => { e.stopPropagation(); const d = structuredClone(veri()); d.yukseklik = d.yukseklik >= 640 ? 200 : d.yukseklik + 140; yaz(d); ciz(); kaydet(); } }),
-        h('button', { class: 'cizim-dugme', text: 'PNG', title: 'Resim olarak indir', onclick: e => { e.stopPropagation(); const a = document.createElement('a'); a.href = tuval.toDataURL('image/png'); a.download = 'cizim.png'; a.click(); } }));
-      arac.querySelector('.cizim-kalinlik:nth-of-type(2)')?.classList.add('aktif');
+      const finish = () => { if (!active) return; active = null; save(); };
+      canvas.addEventListener('pointerup', finish);
+      canvas.addEventListener('pointercancel', finish);
+      const selectable = (el, f) => { el.addEventListener('click', e => { e.stopPropagation(); f(); tool.querySelectorAll('.selected').forEach(x => x.classList.remove('selected')); el.classList.add('selected'); }); return el; };
+      tool.append(
+        ...colors.map((r, i) => selectable(h('button', { class: 'drawing-color' + (i ? '' : ' selected'), title: 'Kalem', style: { background: r === 'currentColor' ? 'var(--text)' : r } }), () => { colorValue = r; eraser = false; })),
+        h('span', { class: 'drawing-separator' }),
+        ...[[2, 'Thin'], [4, 'Medium'], [8, 'Bold']].map(([k, label]) => h('button', { class: 'drawing-thickness', title: label, onclick: e => { e.stopPropagation(); thickness = k; tool.querySelectorAll('.drawing-thickness').forEach(x => x.classList.toggle('active', x === e.currentTarget)); } }, h('span', { style: { height: k + 'px' } }))),
+        h('span', { class: 'drawing-separator' }),
+        selectable(h('button', { class: 'drawing-button', text: 'Erase', title: 'Click a stroke to erase it' }), () => { eraser = true; }),
+        h('button', { class: 'drawing-button', text: 'Back', title: 'Undo last stroke', onclick: e => { e.stopPropagation(); const d = structuredClone(data()); d.strokes.pop(); write(d); draw(); save(); } }),
+        h('button', { class: 'drawing-button', text: 'Clear', onclick: e => { e.stopPropagation(); const d = { ...data(), strokes: [] }; write(d); draw(); save(); } }),
+        h('span', { class: 'gap' }),
+        h('button', { class: 'drawing-button', text: '↕ Height', title: 'Extend / shorten the canvas', onclick: e => { e.stopPropagation(); const d = structuredClone(data()); d.height = d.height >= 640 ? 200 : d.height + 140; write(d); draw(); save(); } }),
+        h('button', { class: 'drawing-button', text: 'PNG', title: 'Download as image', onclick: e => { e.stopPropagation(); const a = document.createElement('a'); a.href = canvas.toDataURL('image/png'); a.download = 'drawing.png'; a.click(); } }));
+      tool.querySelector('.drawing-thickness:nth-of-type(2)')?.classList.add('active');
     }
-    const kap = h('div', { class: 'cizim', contenteditable: 'false' }, tuval, this.kilitli ? null : arac);
-    requestAnimationFrame(ciz);
-    new ResizeObserver(() => ciz()).observe(tuval);
-    return kap;
+    const holder = h('div', { class: 'drawing', contenteditable: 'false' }, canvas, this.locked ? null : tool);
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => draw()).observe(canvas);
+    return holder;
   }
 
-  bosSayfaOnerisi() {
-    const kap = h('div', { class: 'bos-oneri' }, h('span', { class: 'soluk', text: 'Enter ile boş sayfa olarak başlayın ya da:' }));
-    const ekle = (ikon, ad, f) => kap.append(h('button', { class: 'oneri', onclick: f }, h('span', { text: ikon }), ad));
-    ekle('▤', 'Tablo', () => this.sayfayiDbYap('table'));
-    ekle('▥', 'Pano', () => this.sayfayiDbYap('board'));
-    ekle('📅', 'Takvim', () => this.sayfayiDbYap('calendar'));
-    ekle('☰', 'Liste', () => this.sayfayiDbYap('list'));
-    ekle('📋', 'Şablondan', e => yay('sablon-sec', { hedef: e.currentTarget, sayfaId: this.kokId }));
-    ekle('📥', 'İçeri aktar', () => yay('iceri-aktar', { sayfaId: this.kokId }));
-    return kap;
+  emptyPageSuggestion() {
+    const holder = h('div', { class: 'empty-suggestion' }, h('span', { class: 'muted', text: 'Start with an empty page, or:' }));
+    const add = (icon, label, f) => holder.append(h('button', { class: 'suggestion', onclick: f }, h('span', { text: icon }), label));
+    add('▤', 'Table', () => this.pageDbCreate('table'));
+    add('▥', 'Board', () => this.pageDbCreate('board'));
+    add('📅', 'Calendar', () => this.pageDbCreate('calendar'));
+    add('☰', 'List', () => this.pageDbCreate('list'));
+    add('📋', 'From template', e => emit('pick-template', { target: e.currentTarget, pageId: this.rootId }));
+    add('📥', 'Import content', () => emit('import-content', { pageId: this.rootId }));
+    return holder;
   }
 
-  async sayfayiDbYap(tip) {
-    const id = this.kokId;
-    const r = dbOlusturOps(id, tip, baslikMetni(this.kok) || 'Veritabanı');
+  async pageDbCreate(type) {
+    const id = this.rootId;
+    const r = dbCreateOps(id, type, titleText(this.root) || 'Database');
     B[id].type = 'collection_view_page';
     await tx([op.set('block', id, ['type'], 'collection_view_page'), ...r.ops]);
-    yay('agac', null);
-    this.ac(id);
+    emit('tree', null);
+    this.openIt(id);
   }
 
-  cocuklariDoldur(kap, ebeveynId, derinlik) {
+  fillChildren(holder, parentId, depth) {
     let no = 0;
-    for (const id of canli(B[ebeveynId]?.content)) {
+    for (const id of live(B[parentId]?.content)) {
       no = B[id].type === 'numbered_list' ? no + 1 : 0;
-      kap.append(this.blokCiz(id, no, derinlik));
+      holder.append(this.blockDraw(id, no, depth));
     }
   }
 
-  metinEl(b, sinif = '') {
+  textEl(b, class_name = '') {
     const m = h('div', {
-      class: 'metin ' + sinif, contenteditable: this.kilitli ? 'false' : 'true', spellcheck: 'true',
-      'data-ph': YER_TUTUCU[b.type] || '', dataset: { id: b.id },
+      class: 'text ' + class_name, contenteditable: this.locked ? 'false' : 'true', spellcheck: 'true',
+      'data-ph': PLACEHOLDER[b.type] || '', dataset: { id: b.id },
     });
-    metinYaz(m, b.properties?.title);
+    textWrite(m, b.properties?.title);
     return m;
   }
 
-  blokCiz(id, no = 0, derinlik = 0) {
+  blockDraw(id, no = 0, depth = 0) {
     const b = B[id];
     const f = b.format || {};
     const t = b.type;
-    const renk = f.block_color ? ' renk-' + f.block_color : '';
-    const el = h('div', { class: `blok tip-${t}${renk}` + (this.secili.includes(id) ? ' secili' : ''), dataset: { id } });
-    if (!this.kilitli) {
-      el.append(h('div', { class: 'blok-tutamak', contenteditable: 'false' },
-        h('button', { class: 'tut-ekle', title: 'Tıkla: aşağıya blok ekle', text: '+' }),
-        h('button', { class: 'tut', draggable: 'true', title: 'Sürükle: taşı\nTıkla: menü', text: '⋮⋮' })));
+    const colorClass = f.block_color ? ' color-' + f.block_color : '';
+    const el = h('div', { class: `block type-${t}${colorClass}` + (this.selected.includes(id) ? ' selected' : ''), dataset: { id } });
+    if (!this.locked) {
+      el.append(h('div', { class: 'block-handle', contenteditable: 'false' },
+        h('button', { class: 'hold-add', title: 'Click: add a block below', text: '+' }),
+        h('button', { class: 'hold', draggable: 'true', title: 'Drag: move\nClick: menu', text: '⋮⋮' })));
     }
-    const ic = h('div', { class: 'blok-ic' });
-    el.append(ic);
+    const inner = h('div', { class: 'block-inner' });
+    el.append(inner);
     switch (t) {
-      case 'text': case 'quote': ic.append(this.metinEl(b)); break;
+      case 'text': case 'quote': inner.append(this.textEl(b)); break;
       case 'heading1': case 'heading2': case 'heading3': case 'heading4':
-        if (f.toggleable) ic.append(h('button', { class: 'toggle-ok baslik-ok' + (toggleAcik(id) ? ' acik' : ''), contenteditable: 'false', text: '▸' }));
-        ic.append(this.metinEl(b, 'h' + t.slice(-1)));
+        if (f.toggleable) inner.append(h('button', { class: 'toggle-arrow title-arrow' + (toggleOpen(id) ? ' open' : ''), contenteditable: 'false', text: '▸' }));
+        inner.append(this.textEl(b, 'h' + t.slice(-1)));
         break;
-      case 'bulleted_list': ic.append(h('span', { class: 'isaret', contenteditable: 'false', text: ['•', '◦', '▪'][derinlik % 3] }), this.metinEl(b)); break;
-      case 'numbered_list': ic.append(h('span', { class: 'isaret', contenteditable: 'false', text: (derinlik % 3 === 0 ? no : derinlik % 3 === 1 ? harf(no) : romen(no)) + '.' }), this.metinEl(b)); break;
+      case 'bulleted_list': inner.append(h('span', { class: 'mark', contenteditable: 'false', text: ['•', '◦', '▪'][depth % 3] }), this.textEl(b)); break;
+      case 'numbered_list': inner.append(h('span', { class: 'mark', contenteditable: 'false', text: (depth % 3 === 0 ? no : depth % 3 === 1 ? letter(no) : roman(no)) + '.' }), this.textEl(b)); break;
       case 'todo': {
-        const kutu = h('input', { type: 'checkbox', class: 'todo-kutu', tabindex: '-1' });
-        kutu.checked = !!f.checked;
-        if (this.kilitli) kutu.disabled = true;
-        ic.append(kutu, this.metinEl(b));
-        if (f.checked) el.classList.add('isaretli');
+        const checkboxEl = h('input', { type: 'checkbox', class: 'todo-box', tabindex: '-1' });
+        checkboxEl.checked = !!f.checked;
+        if (this.locked) checkboxEl.disabled = true;
+        inner.append(checkboxEl, this.textEl(b));
+        if (f.checked) el.classList.add('marked');
         break;
       }
-      case 'toggle': ic.append(h('button', { class: 'toggle-ok' + (toggleAcik(id) ? ' acik' : ''), contenteditable: 'false', text: '▸' }), this.metinEl(b)); break;
+      case 'toggle': inner.append(h('button', { class: 'toggle-arrow' + (toggleOpen(id) ? ' open' : ''), contenteditable: 'false', text: '▸' }), this.textEl(b)); break;
       case 'callout': {
-        if (!f.block_color) el.classList.add('renk-gray_background');
-        ic.append(h('button', { class: 'callout-ikon', contenteditable: 'false', text: f.page_icon || '💡' }), this.metinEl(b));
+        if (!f.block_color) el.classList.add('color-gray_background');
+        inner.append(h('button', { class: 'callout-icon', contenteditable: 'false', text: f.page_icon || '💡' }), this.textEl(b));
         break;
       }
-      case 'code': ic.append(this.kodCiz(b)); break;
-      case 'divider': ic.append(h('hr')); break;
-      case 'drawing': ic.append(this.cizimCiz(b)); break;
+      case 'code': inner.append(this.kodDraw(b)); break;
+      case 'divider': inner.append(h('hr')); break;
+      case 'drawing': inner.append(this.drawingDraw(b)); break;
       case 'equation': {
-        const tex = rtMetin(b.properties?.title);
-        ic.append(h('div', { class: 'denklem' + (tex ? '' : ' bos-medya'), html: tex ? texMathml(tex, true) : '∑ TeX denklemi eklemek için tıklayın' }));
+        const tex = rtText(b.properties?.title);
+        inner.append(h('div', { class: 'equation' + (tex ? '' : ' empty-media'), html: tex ? texMathml(tex, true) : '∑ Click to add a TeX equation' }));
         break;
       }
-      case 'image': case 'video': case 'file': case 'bookmark': case 'embed': case 'audio': case 'pdf': ic.append(this.medyaCiz(b)); break;
+      case 'image': case 'video': case 'file': case 'bookmark': case 'embed': case 'audio': case 'pdf': inner.append(this.mediaDraw(b)); break;
       case 'transclusion_container': case 'transclusion_reference': {
-        const kaynak = t === 'transclusion_container' ? id : f.transclusion_reference_pointer?.id;
-        el.classList.add('senkron');
-        ic.append(this.senkronBaslik(b, kaynak));
+        const source = t === 'transclusion_container' ? id : f.transclusion_reference_pointer?.id;
+        el.classList.add('synced');
+        inner.append(this.syncTitle(b, source));
         if (t === 'transclusion_reference') {
-          el.dataset.senkron = kaynak || '';
-          const c = h('div', { class: 'cocuklar senkron-govde', dataset: { ebeveyn: kaynak || '' } });
-          if (!kaynak) c.append(h('div', { class: 'soluk', text: 'Boş senkron bağlantı.' }));
-          else if (!B[kaynak]) {
-            c.append(h('div', { class: 'soluk', text: 'Senkron blok yükleniyor...' }));
-            sayfaYukle(kaynak).then(() => this.blokYenile(id)).catch(() => { c.innerHTML = ''; c.append(h('div', { class: 'soluk', text: 'Orijinal senkron blok bulunamadı ya da silindi.' })); });
-          } else if (B[kaynak].alive === false || B[kaynak].moved_to_trash) c.append(h('div', { class: 'soluk', text: 'Orijinal senkron blok silindi.' }));
-          else this.cocuklariDoldur(c, kaynak, 0);
+          el.dataset.sync = source || '';
+          const c = h('div', { class: 'children synced-body', dataset: { parent: source || '' } });
+          if (!source) c.append(h('div', { class: 'muted', text: 'Empty synced connection.' }));
+          else if (!B[source]) {
+            c.append(h('div', { class: 'muted', text: 'Loading synced block...' }));
+            loadPage(source).then(() => this.refreshBlock(id)).catch(() => { c.innerHTML = ''; c.append(h('div', { class: 'muted', text: 'Original synced block not found or deleted.' })); });
+          } else if (B[source].alive === false || B[source].moved_to_trash) c.append(h('div', { class: 'muted', text: 'Original synced block was deleted.' }));
+          else this.fillChildren(c, source, 0);
           el.append(c);
         }
         break;
       }
-      case 'tab': ic.append(this.sekmeCiz(b)); break;
-      case 'button': ic.append(this.butonCiz(b)); break;
-      case 'table': ic.append(this.tabloCiz(b)); break;
+      case 'tab': inner.append(this.tabDraw(b)); break;
+      case 'button': inner.append(this.buttonDrawFn(b)); break;
+      case 'table': inner.append(this.tableDraw(b)); break;
       case 'column_list': {
-        const sutunlar = h('div', { class: 'sutunlar' });
-        for (const cid of canli(b.content)) {
-          const s = h('div', { class: 'sutun', dataset: { id: cid }, style: { flex: String(B[cid].format?.column_ratio || 1) } });
-          const c = h('div', { class: 'cocuklar', dataset: { ebeveyn: cid } });
-          this.cocuklariDoldur(c, cid, 0);
+        const columns = h('div', { class: 'columns' });
+        for (const cid of live(b.content)) {
+          const s = h('div', { class: 'column', dataset: { id: cid }, style: { flex: String(B[cid].format?.column_ratio || 1) } });
+          const c = h('div', { class: 'children', dataset: { parent: cid } });
+          this.fillChildren(c, cid, 0);
           s.append(c);
-          sutunlar.append(s);
+          columns.append(s);
         }
-        ic.append(sutunlar);
+        inner.append(columns);
         break;
       }
-      case 'table_of_contents': ic.append(this.icindekiler()); break;
-      case 'breadcrumb': ic.append(h('div', { class: 'blok-yol' }, ...this.yolParcalari())); break;
+      case 'table_of_contents': inner.append(this.toc()); break;
+      case 'breadcrumb': inner.append(h('div', { class: 'block-path' }, ...this.pathParts())); break;
       case 'alias': {
-        const hedef = f.alias_pointer?.id;
-        const s = hedef ? sayfaAdi(hedef) : { baslik: 'Boş bağlantı', ikon: null };
-        ic.append(h('div', { class: 'sayfa-bag baglanti-blok', dataset: hedef ? { git: hedef } : {}, title: 'Sayfaya bağlantı' },
-          h('span', { class: 'sayfa-bag-ikon', text: s.ikon || '📄' }),
-          h('span', { class: 'sayfa-bag-ad', text: s.baslik || 'Adsız' }),
-          h('span', { class: 'baglanti-ok', text: '↗' })));
+        const target = f.alias_pointer?.id;
+        const s = target ? pageName(target) : { title: 'Empty connection', icon: null };
+        inner.append(h('div', { class: 'page-badge connection-block', dataset: target ? { go: target } : {}, title: 'Link to page' },
+          h('span', { class: 'page-badge-icon', text: s.icon || '📄' }),
+          h('span', { class: 'page-badge-name', text: s.title || 'Untitled' }),
+          h('span', { class: 'connection-ok', text: '↗' })));
         break;
       }
       case 'page': case 'collection_view_page': {
-        const s = sayfaAdi(id);
-        ic.append(h('div', { class: 'sayfa-bag', dataset: { git: id } },
-          h('span', { class: 'sayfa-bag-ikon', text: s.ikon || (t === 'page' ? '📄' : '🗃') }),
-          h('span', { class: 'sayfa-bag-ad', text: baslikMetni(b) || 'Adsız' })));
+        const s = pageName(id);
+        inner.append(h('div', { class: 'page-badge', dataset: { go: id } },
+          h('span', { class: 'page-badge-icon', text: s.icon || (t === 'page' ? '📄' : '🗃') }),
+          h('span', { class: 'page-badge-name', text: titleText(b) || 'Untitled' })));
         break;
       }
       case 'collection_view': {
-        const kap = h('div', { class: 'db-satirici' });
-        ic.append(kap);
-        this.dbKur(kap, id, false);
+        const holder = h('div', { class: 'db-row-tool' });
+        inner.append(holder);
+        this.dbSetup(holder, id, false);
         break;
       }
-      default: ic.append(this.metinEl(b));
+      default: inner.append(this.textEl(b));
     }
-    if (COCUK_ALABILIR.has(t) && t !== 'column') {
-      const c = h('div', { class: 'cocuklar', dataset: { ebeveyn: id } });
-      if ((t === 'toggle' || f.toggleable) && !toggleAcik(id)) c.hidden = true;
-      if (t === 'transclusion_container' && !canli(b.content).length && !this.kilitli) {
-        c.append(h('div', { class: 'toggle-bos', text: 'Boş senkron blok. Yazmak için tıklayın.', onclick: () => this.icineEkle(id) }));
+    if (CAN_HAVE_CHILDREN.has(t) && t !== 'column') {
+      const c = h('div', { class: 'children', dataset: { parent: id } });
+      if ((t === 'toggle' || f.toggleable) && !toggleOpen(id)) c.hidden = true;
+      if (t === 'transclusion_container' && !live(b.content).length && !this.locked) {
+        c.append(h('div', { class: 'toggle-empty', text: 'Empty synced block. Yazmak for click.', onclick: () => this.insideAdd(id) }));
       }
-      this.cocuklariDoldur(c, id, derinlik + 1);
-      if ((t === 'toggle' || (f.toggleable && toggleAcik(id))) && !canli(b.content).length && !this.kilitli) {
-        c.append(h('div', { class: 'toggle-bos', text: 'Boş açılır liste. İçine blok eklemek için tıklayın.', onclick: () => this.icineEkle(id) }));
+      this.fillChildren(c, id, depth + 1);
+      if ((t === 'toggle' || (f.toggleable && toggleOpen(id))) && !live(b.content).length && !this.locked) {
+        c.append(h('div', { class: 'toggle-empty', text: 'Empty: opens the list. Click to add an item inside the block.', onclick: () => this.insideAdd(id) }));
       }
       el.append(c);
     }
     if ((b.discussions || []).length) {
-      el.append(h('button', { class: 'yorum-rozet', contenteditable: 'false', text: '💬 ' + b.discussions.length, onclick: () => yay('yorumlar-ac', { blokId: id }) }));
+      el.append(h('button', { class: 'comment-rozet', contenteditable: 'false', text: '💬 ' + b.discussions.length, onclick: () => emit('open-comments', { blockId: id }) }));
     }
     return el;
   }
 
-  kodCiz(b) {
+  kodDraw(b) {
     const f = b.format || {};
-    const dil = f.code_language || 'plain';
-    const secim = h('select', { class: 'kod-dil', disabled: this.kilitli });
-    if (!KOD_DILLERI.includes(dil)) secim.append(h('option', { value: dil, text: kodDilAdi(dil), selected: true }));
-    for (const d of KOD_DILLERI) secim.append(h('option', { value: d, text: kodDilAdi(d), selected: d === dil }));
-    secim.addEventListener('change', () => this.formatYaz('code_language', secim.value, b.id));
-    const pre = h('pre', { class: 'metin kod' + (f.code_wrap === false ? ' sarmasiz' : ''), contenteditable: this.kilitli ? 'false' : 'true', spellcheck: 'false', dataset: { id: b.id, dil } });
-    const metin = rtMetin(b.properties?.title);
-    pre.innerHTML = kodRenklendir(metin, dil) + (metin.endsWith('\n') ? '<br>' : '');
-    if (!metin) pre.classList.add('bos');
-    return h('div', { class: 'kod-kap' },
-      h('div', { class: 'kod-ust', contenteditable: 'false' }, secim,
-        h('button', { class: 'kucuk-dugme', text: 'Kopyala', onclick: () => panoyaKopyala(rtMetin(B[b.id].properties?.title)) }),
-        h('button', { class: 'kucuk-dugme', text: f.code_wrap === false ? 'Sar' : 'Sarma', onclick: () => this.formatYaz('code_wrap', f.code_wrap === false, b.id) })),
+    const language = f.code_language || 'plain';
+    const selection = h('select', { class: 'code-language', disabled: this.locked });
+    if (!CODE_LANGUAGES.includes(language)) selection.append(h('option', { value: language, text: codeLangName(language), selected: true }));
+    for (const d of CODE_LANGUAGES) selection.append(h('option', { value: d, text: codeLangName(d), selected: d === language }));
+    selection.addEventListener('change', () => this.formatWrite('code_language', selection.value, b.id));
+    const pre = h('pre', { class: 'text code' + (f.code_wrap === false ? ' nowrap' : ''), contenteditable: this.locked ? 'false' : 'true', spellcheck: 'false', dataset: { id: b.id, language } });
+    const text = rtText(b.properties?.title);
+    pre.innerHTML = highlightCode(text, language) + (text.endsWith('\n') ? '<br>' : '');
+    if (!text) pre.classList.add('empty');
+    return h('div', { class: 'code-holder' },
+      h('div', { class: 'code-top', contenteditable: 'false' }, selection,
+        h('button', { class: 'small-button', text: 'Copy', onclick: () => copyToClipboard(rtText(B[b.id].properties?.title)) }),
+        h('button', { class: 'small-button', text: f.code_wrap === false ? 'Sar' : 'Wrap', onclick: () => this.formatWrite('code_wrap', f.code_wrap === false, b.id) })),
       pre);
   }
 
-  medyaCiz(b) {
+  mediaDraw(b) {
     const f = b.format || {};
     const src = f.display_source;
     const t = b.type;
     if (!src) {
-      const adlar = { image: '🖼 Resim ekle', video: '🎬 Video ekle', file: '📎 Dosya ekle', bookmark: '🔖 Yer imi ekle', embed: '🧩 Gömülü içerik ekle', audio: '🎵 Ses dosyası ekle', pdf: '📕 PDF ekle' };
-      return h('div', { class: 'bos-medya', dataset: { medya: b.id }, text: adlar[t] });
+      const names = { image: '🖼 Add image', video: '🎬 Add video', file: '📎 Attach file', bookmark: '🔖 Add bookmark', embed: '🧩 Add embed', audio: '🎵 Add audio', pdf: '📕 Add PDF' };
+      return h('div', { class: 'empty-media', dataset: { mediaItems: b.id }, text: names[t] });
     }
     if (t === 'image') {
-      const fig = h('figure', { class: 'resim', style: f.block_width ? { width: f.block_width + 'px' } : {} },
-        h('img', { src, alt: rtMetin(b.properties?.title), loading: 'lazy' }),
-        !this.kilitli ? h('span', { class: 'resim-boyut', contenteditable: 'false', dataset: { boyut: b.id } }) : null);
-      const alt = this.metinEl(b, 'altyazi');
-      alt.dataset.ph = 'Açıklama ekle';
-      return h('div', {}, fig, alt);
+      const fig = h('figure', { class: 'image', style: f.block_width ? { width: f.block_width + 'px' } : {} },
+        h('img', { src, alt: rtText(b.properties?.title), loading: 'lazy' }),
+        !this.locked ? h('span', { class: 'image-size', contenteditable: 'false', dataset: { size: b.id } }) : null);
+      const bottomSide = this.textEl(b, 'altyazi');
+      bottomSide.dataset.ph = 'Add description';
+      return h('div', {}, fig, bottomSide);
     }
     if (t === 'video') {
       const yt = youtube(src);
-      return yt ? h('iframe', { class: 'gomu video', src: yt, allowfullscreen: true, sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups' })
+      return yt ? h('iframe', { class: 'embed video', src: yt, allowfullscreen: true, sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups' })
         : h('video', { class: 'video', src, controls: true });
     }
     if (t === 'audio') {
-      return h('div', { class: 'ses-kap' }, h('audio', { class: 'ses', src, controls: true, preload: 'metadata' }),
-        f.file_name ? h('small', { class: 'soluk', text: f.file_name }) : null);
+      return h('div', { class: 'sound-holder' }, h('audio', { class: 'sound', src, controls: true, preload: 'metadata' }),
+        f.file_name ? h('small', { class: 'muted', text: f.file_name }) : null);
     }
     if (t === 'pdf') {
-      return h('div', { class: 'pdf-kap' }, h('iframe', { class: 'gomu pdf', src, loading: 'lazy' }),
-        h('a', { class: 'soluk kucuk-yazi', href: src, download: f.file_name || '', text: '⬇ ' + (f.file_name || 'PDF indir') }));
+      return h('div', { class: 'pdf-holder' }, h('iframe', { class: 'embed pdf', src, loading: 'lazy' }),
+        h('a', { class: 'muted small-text', href: src, download: f.file_name || '', text: '⬇ ' + (f.file_name || 'PDF download') }));
     }
     if (t === 'file') {
-      return h('a', { class: 'dosya-kart', href: src, download: f.file_name || '' }, h('span', { text: '📎' }),
-        h('span', { text: f.file_name || src }), h('small', { class: 'soluk', text: boyutYaz(f.file_size) }));
+      return h('a', { class: 'file-card', href: src, download: f.file_name || '' }, h('span', { text: '📎' }),
+        h('span', { text: f.file_name || src }), h('small', { class: 'muted', text: sizeWrite(f.file_size) }));
     }
     if (t === 'bookmark') {
-      let alan = src;
-      try { alan = new URL(guvenliUrl(src)).hostname; } catch { }
-      // yer imi ilk cizildiginde sunucudan baslik, aciklama, kapak ve simge alinir
-      if (src && !f.bookmark_denendi && !this.kilitli) setTimeout(() => this.yerImiOnizle(b.id), 0);
-      const resim = u => (u && /^https?:/i.test(u) ? u : null);
-      const kapak = resim(f.bookmark_cover), ikon = resim(f.bookmark_icon);
-      const aciklama = rtMetin(b.properties?.description);
-      return h('a', { class: 'yer-imi' + (!f.bookmark_denendi && src ? ' yukleniyor' : ''), href: guvenliUrl(src), target: '_blank', rel: 'noopener' },
-        h('div', { class: 'yer-imi-govde' },
-          h('div', { class: 'yer-imi-baslik', text: rtMetin(b.properties?.title) || alan }),
-          aciklama ? h('div', { class: 'yer-imi-aciklama', text: aciklama }) : null,
-          h('div', { class: 'yer-imi-url' },
-            ikon ? h('img', { class: 'yer-imi-favicon', src: ikon, alt: '', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }) : null,
+      let field = src;
+      try { field = new URL(safeUrl(src)).hostname; } catch { }
+      // when a bookmark is first drawn, its title, description, cover and icon are fetched from the server
+      if (src && !f.bookmark_denendi && !this.locked) setTimeout(() => this.placePreview(b.id), 0);
+      const image = u => (u && /^https?:/i.test(u) ? u : null);
+      const coverImage = image(f.bookmark_cover), icon = image(f.bookmark_icon);
+      const description = rtText(b.properties?.description);
+      return h('a', { class: 'bookmark' + (!f.bookmark_denendi && src ? ' loading' : ''), href: safeUrl(src), target: '_blank', rel: 'noopener' },
+        h('div', { class: 'bookmark-body' },
+          h('div', { class: 'bookmark-title', text: rtText(b.properties?.title) || field }),
+          description ? h('div', { class: 'bookmark-description', text: description }) : null,
+          h('div', { class: 'bookmark-url' },
+            icon ? h('img', { class: 'bookmark-favicon', src: icon, alt: '', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }) : null,
             h('span', { text: src }))),
-        kapak ? h('div', { class: 'yer-imi-kapak' }, h('img', { src: kapak, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.parentNode.remove() }))
-          : h('div', { class: 'yer-imi-ikon', text: '🔗' }));
+        coverImage ? h('div', { class: 'bookmark-cover' }, h('img', { src: coverImage, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.parentNode.remove() }))
+          : h('div', { class: 'bookmark-icon', text: '🔗' }));
     }
     const yt = youtube(src);
-    return h('iframe', { class: 'gomu', src: yt || guvenliUrl(src), sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation', loading: 'lazy' });
+    return h('iframe', { class: 'embed', src: yt || safeUrl(src), sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation', loading: 'lazy' });
   }
 
-  async yerImiOnizle(id) {
+  async placePreview(id) {
     const b = B[id];
     const src = b?.format?.display_source;
     if (!src || b.format.bookmark_denendi || this._onizleniyor?.has(id)) return;
     (this._onizleniyor ||= new Set()).add(id);
     let r = null;
-    try { r = await istek('/onizleme', { method: 'POST', govde: { url: src } }); } catch { r = null; }
+    try { r = await request('/preview', { method: 'POST', body: { url: src } }); } catch { r = null; }
     this._onizleniyor.delete(id);
     if (!B[id] || B[id].format?.display_source !== src) return;
     const ops = [op.set('block', id, ['format', 'bookmark_denendi'], true)];
     b.format = { ...b.format, bookmark_denendi: true };
-    if (r && !r.hata) {
-      if (!rtMetin(b.properties?.title) && r.baslik) { b.properties = { ...b.properties, title: [[r.baslik]] }; ops.push(op.set('block', id, ['properties', 'title'], [[r.baslik]])); }
-      if (r.aciklama) { b.properties = { ...b.properties, description: [[r.aciklama]] }; ops.push(op.set('block', id, ['properties', 'description'], [[r.aciklama]])); }
-      for (const [k, v] of [['bookmark_cover', r.kapak], ['bookmark_icon', r.ikon]]) if (v) { b.format[k] = v; ops.push(op.set('block', id, ['format', k], v)); }
+    if (r && !r.error) {
+      if (!rtText(b.properties?.title) && r.title) { b.properties = { ...b.properties, title: [[r.title]] }; ops.push(op.set('block', id, ['properties', 'title'], [[r.title]])); }
+      if (r.description) { b.properties = { ...b.properties, description: [[r.description]] }; ops.push(op.set('block', id, ['properties', 'description'], [[r.description]])); }
+      for (const [k, v] of [['bookmark_cover', r.cover], ['bookmark_icon', r.icon]]) if (v) { b.format[k] = v; ops.push(op.set('block', id, ['format', k], v)); }
     }
     await tx(ops);
-    this.blokYenile(id);
+    this.refreshBlock(id);
   }
 
-  medyaSec(id, hedef) {
+  mediaSelect(id, target) {
     const b = B[id];
-    const yuklemeli = ['image', 'video', 'file', 'audio', 'pdf'].includes(b.type);
-    const url = h('input', { class: 'giris', placeholder: b.type === 'bookmark' || b.type === 'embed' ? 'https://...' : 'Bağlantı yapıştırın...' });
-    const kaydet = async (kaynak, ek = {}) => {
-      p.kapat();
-      // yer imi adresi degisince eski onizleme silinir, yenisi kart cizilirken alinir
-      if (b.type === 'bookmark') ek = { ...ek, bookmark_denendi: null, bookmark_cover: null, bookmark_icon: null };
-      b.format = { ...b.format, display_source: kaynak, ...ek };
-      const ops = [op.set('block', id, ['format', 'display_source'], kaynak)];
-      for (const [k, v] of Object.entries(ek)) ops.push(op.set('block', id, ['format', k], v));
+    const lazy = ['image', 'video', 'file', 'audio', 'pdf'].includes(b.type);
+    const url = h('input', { class: 'input', placeholder: b.type === 'bookmark' || b.type === 'embed' ? 'https://...' : 'Paste a link...' });
+    const save = async (source, addOn = {}) => {
+      p.close();
+      // when the bookmark address changes, the old preview is removed; the new one is fetched when its card is drawn
+      if (b.type === 'bookmark') addOn = { ...addOn, bookmark_denendi: null, bookmark_cover: null, bookmark_icon: null };
+      b.format = { ...b.format, display_source: source, ...addOn };
+      const ops = [op.set('block', id, ['format', 'display_source'], source)];
+      for (const [k, v] of Object.entries(addOn)) ops.push(op.set('block', id, ['format', k], v));
       if (b.type === 'bookmark') {
         b.properties = { ...b.properties, title: [], description: [] };
         ops.push(op.set('block', id, ['properties', 'title'], []), op.set('block', id, ['properties', 'description'], []));
       }
       await tx(ops);
-      this.blokYenile(id);
+      this.refreshBlock(id);
     };
-    url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) kaydet(url.value.trim()); });
-    const dosya = h('input', { type: 'file', style: { display: 'none' }, accept: { image: 'image/*', video: 'video/*', audio: 'audio/*', pdf: 'application/pdf,.pdf' }[b.type] || '' });
-    dosya.addEventListener('change', async () => {
-      const d = dosya.files[0];
+    url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) save(url.value.trim()); });
+    const file = h('input', { type: 'file', style: { display: 'none' }, accept: { image: 'image/*', video: 'video/*', audio: 'audio/*', pdf: 'application/pdf,.pdf' }[b.type] || '' });
+    file.addEventListener('change', async () => {
+      const d = file.files[0];
       if (!d) return;
-      try { const r = await dosyaYukle(d); kaydet(r.url, { file_name: r.ad, file_size: r.boyut }); }
-      catch (e) { bildir(e.message, 'hata'); }
+      try { const r = await fileLoad(d); save(r.url, { file_name: r.name, file_size: r.size }); }
+      catch (e) { notify(e.message, 'error'); }
     });
-    const p = popover(hedef, h('div', { class: 'medya-secici' },
-      yuklemeli ? h('button', { class: 'dugme mavi genis', text: 'Dosya yükle', onclick: () => dosya.click() }) : null, dosya,
-      yuklemeli ? h('div', { class: 'soluk ortala', text: 'ya da' }) : null,
-      url, h('button', { class: 'dugme genis', text: 'Bağlantıyı ekle', onclick: () => url.value.trim() && kaydet(url.value.trim()) })),
-    { genislik: 380 });
+    const p = popover(target, h('div', { class: 'media-picker' },
+      lazy ? h('button', { class: 'button blue wide', text: 'File upload', onclick: () => file.click() }) : null, file,
+      lazy ? h('div', { class: 'muted text-center', text: 'ya da' }) : null,
+      url, h('button', { class: 'button wide', text: 'Add link', onclick: () => url.value.trim() && save(url.value.trim()) })),
+    { width: 380 });
     setTimeout(() => url.focus(), 0);
   }
 
-  // basit tablo
-  tabloCiz(b) {
+  // simple table
+  tableDraw(b) {
     const f = b.format || {};
-    const sutunlar = f.table_block_column_order || [];
-    const tablo = h('table', { class: 'basit-tablo' + (f.table_block_column_header ? ' baslikli' : '') + (f.table_block_row_header ? ' satir-baslikli' : '') });
-    for (const rid of canli(b.content)) {
-      const satir = B[rid];
+    const columns = f.table_block_column_order || [];
+    const table = h('table', { class: 'simple-table' + (f.table_block_column_header ? ' titled' : '') + (f.table_block_row_header ? ' row-titled' : '') });
+    for (const rid of live(b.content)) {
+      const row = B[rid];
       const tr = h('tr', { dataset: { id: rid } });
-      for (const c of sutunlar) {
-        const hucre = h('div', { class: 'metin hucre', contenteditable: this.kilitli ? 'false' : 'true', dataset: { satir: rid, sutun: c, tablo: b.id } });
-        metinYaz(hucre, satir.properties?.[c]);
-        hucre.classList.remove('bos');
-        tr.append(h('td', {}, hucre));
+      for (const c of columns) {
+        const cellEl = h('div', { class: 'text cell', contenteditable: this.locked ? 'false' : 'true', dataset: { row: rid, column: c, table: b.id } });
+        textWrite(cellEl, row.properties?.[c]);
+        cellEl.classList.remove('empty');
+        tr.append(h('td', {}, cellEl));
       }
-      tablo.append(tr);
+      table.append(tr);
     }
-    return h('div', { class: 'basit-tablo-kap' }, h('div', { class: 'tablo-kaydir' }, tablo),
-      !this.kilitli ? h('button', { class: 'tablo-ekle satir-ekle', text: '+', title: 'Satır ekle', onclick: () => this.tabloSatirEkle(b.id) }) : null,
-      !this.kilitli ? h('button', { class: 'tablo-ekle sutun-ekle', text: '+', title: 'Sütun ekle', onclick: () => this.tabloSutunEkle(b.id) }) : null);
+    return h('div', { class: 'simple-table-holder' }, h('div', { class: 'table-scroll' }, table),
+      !this.locked ? h('button', { class: 'table-add row-add', text: '+', title: 'Add row', onclick: () => this.tableRowAdd(b.id) }) : null,
+      !this.locked ? h('button', { class: 'table-add column-add', text: '+', title: 'Add column', onclick: () => this.tableColumnAdd(b.id) }) : null);
   }
 
-  tabloSatirEkle(tabloId, konum = {}) {
-    const r = blokOlusturOps(tabloId, { tip: 'table_row', konum });
+  tableRowAdd(tableId, position = {}) {
+    const r = createBlockOps(tableId, { type: 'table_row', placeInfo: position });
     tx(r.ops);
-    this.blokYenile(tabloId);
+    this.refreshBlock(tableId);
     return r.id;
   }
 
-  tabloSutunEkle(tabloId, sonra) {
-    const b = B[tabloId];
-    const sira = [...(b.format.table_block_column_order || [])];
-    const i = sonra ? sira.indexOf(sonra) + 1 : sira.length;
-    sira.splice(i, 0, kisaId());
-    this.formatYaz('table_block_column_order', sira, tabloId);
+  tableColumnAdd(tableId, laterOn) {
+    const b = B[tableId];
+    const order = [...(b.format.table_block_column_order || [])];
+    const i = laterOn ? order.indexOf(laterOn) + 1 : order.length;
+    order.splice(i, 0, shortId());
+    this.formatWrite('table_block_column_order', order, tableId);
   }
 
-  tabloMenusu(hucre, x, y) {
-    const tabloId = hucre.dataset.tablo, rid = hucre.dataset.satir, col = hucre.dataset.sutun;
-    const b = B[tabloId];
+  tableMenusu(cellEl, x, y) {
+    const tableId = cellEl.dataset.table, rid = cellEl.dataset.row, col = cellEl.dataset.column;
+    const b = B[tableId];
     menu({ left: x, top: y, bottom: y, right: x }, [
-      { ad: 'Üstüne satır ekle', ikon: '↑', tik: () => this.tabloSatirEkle(tabloId, { before: rid }) },
-      { ad: 'Altına satır ekle', ikon: '↓', tik: () => this.tabloSatirEkle(tabloId, { after: rid }) },
-      { ad: 'Sağına sütun ekle', ikon: '→', tik: () => this.tabloSutunEkle(tabloId, col) },
-      { ayirici: true },
-      { ad: 'Başlık satırı', ikon: '▔', secili: !!b.format.table_block_column_header, tik: () => this.formatYaz('table_block_column_header', !b.format.table_block_column_header, tabloId) },
-      { ad: 'Başlık sütunu', ikon: '▏', secili: !!b.format.table_block_row_header, tik: () => this.formatYaz('table_block_row_header', !b.format.table_block_row_header, tabloId) },
-      { ayirici: true },
-      { ad: 'Satırı sil', ikon: '🗑', tehlike: true, tik: () => { tx(blokSilOps(rid)); this.blokYenile(tabloId); } },
-      { ad: 'Sütunu sil', ikon: '🗑', tehlike: true, tik: () => this.formatYaz('table_block_column_order', b.format.table_block_column_order.filter(c => c !== col), tabloId) },
+      { name: 'Add row above', icon: '↑', click: () => this.tableRowAdd(tableId, { before: rid }) },
+      { name: 'Add row below', icon: '↓', click: () => this.tableRowAdd(tableId, { after: rid }) },
+      { name: 'Add column to the right', icon: '→', click: () => this.tableColumnAdd(tableId, col) },
+      { splitter: true },
+      { name: 'Header row', icon: '▔', selected: !!b.format.table_block_column_header, click: () => this.formatWrite('table_block_column_header', !b.format.table_block_column_header, tableId) },
+      { name: 'Header column', icon: '▏', selected: !!b.format.table_block_row_header, click: () => this.formatWrite('table_block_row_header', !b.format.table_block_row_header, tableId) },
+      { splitter: true },
+      { name: 'Delete row', icon: '🗑', danger: true, click: () => { tx(deleteBlockOps(rid)); this.refreshBlock(tableId); } },
+      { name: 'Delete column', icon: '🗑', danger: true, click: () => this.formatWrite('table_block_column_order', b.format.table_block_column_order.filter(c => c !== col), tableId) },
     ]);
   }
 
-  icindekiler() {
-    const liste = h('div', { class: 'icindekiler' });
-    const yuru = id => {
-      for (const c of canli(B[id]?.content)) {
+  toc() {
+    const list = h('div', { class: 'contents' });
+    const walk = id => {
+      for (const c of live(B[id]?.content)) {
         const b = B[c];
         if (/^heading[123]$/.test(b.type)) {
-          liste.append(h('a', { class: 'icindekiler-oge seviye' + b.type.slice(-1), text: baslikMetni(b) || 'Adsız başlık', dataset: { kaydir: c } }));
+          list.append(h('a', { class: 'contents-item level' + b.type.slice(-1), text: titleText(b) || 'Untitled title', dataset: { scroll: c } }));
         }
-        if (b.type !== 'page' && b.type !== 'collection_view') yuru(c);
+        if (b.type !== 'page' && b.type !== 'collection_view') walk(c);
       }
     };
-    yuru(this.kokId);
-    if (!liste.children.length) liste.append(h('div', { class: 'soluk', text: 'İçindekiler için sayfaya başlık ekleyin.' }));
-    return liste;
+    walk(this.rootId);
+    if (!list.children.length) list.append(h('div', { class: 'muted', text: 'Add headings to the page to see the table of contents.' }));
+    return list;
   }
 
-  yolParcalari() {
-    const parca = [];
-    for (const y of this.veri?.breadcrumb || []) parca.push(h('a', { text: y.baslik, dataset: { git: y.id } }), h('span', { text: ' / ' }));
-    parca.push(h('span', { text: baslikMetni(this.kok) || 'Adsız' }));
-    return parca;
+  pathParts() {
+    const piece = [];
+    for (const y of this.data?.breadcrumb || []) piece.push(h('a', { text: y.title, dataset: { go: y.id } }), h('span', { text: ' / ' }));
+    piece.push(h('span', { text: titleText(this.root) || 'Untitled' }));
+    return piece;
   }
 
-  dbKur(kap, blokId, tamSayfa) {
-    const v = new VeriTabani(kap, blokId, { tamSayfa, kilitli: this.kilitli });
-    this.dbler.set(blokId, v);
-    v.yukle();
+  dbSetup(holder, blockId, fullPage) {
+    const v = new dataDb(holder, blockId, { tamPage: fullPage, locked: this.locked });
+    this.databases.set(blockId, v);
+    v.upload();
   }
 
-  // canli: baska kullanicinin degisikligi
-  // Degisiklik bildirimi gelince guncel kayitlar sunucudan cekilir. Odaktaki
-  // bloga dokunulmaz (yazdigin metin ezilmez); ayni blok ayni anda yazilirsa son kaydeden kazanir.
-  async canliGuncelle(o) {
-    if (!this.kokId || !this.kok) return;
-    if (o.tam) { await this.yenile(); return; }
-    for (const [hostId, v] of this.dbler) {
-      const kid = B[hostId]?.collection_id;
-      if ((kid && o.koleksiyonlar.includes(kid)) || o.bloklar.includes(hostId) || (v.g && o.gorunumler.includes(v.g.id))) v.yenileSessiz();
+  // live: another user's change
+  // When a change notification arrives, current records are fetched from the server. The focused
+  // block is not touched (your text is not overwritten); if the same block is written at the same time, the last save wins.
+  async liveUpdate(o) {
+    if (!this.rootId || !this.root) return;
+    if (o.full) { await this.refresh(); return; }
+    for (const [hostId, v] of this.databases) {
+      const newCollectionKey = B[hostId]?.collection_id;
+      if ((newCollectionKey && o.collections.includes(newCollectionKey)) || o.bloklar.includes(hostId) || (v.g && o.view_list.includes(v.g.id))) v.refreshSilent();
     }
-    const bu = o.sayfalar.includes(this.kokId);
-    const ids = o.bloklar.filter(id => bu || B[id]);
+    const thisOne = o.pages.includes(this.rootId);
+    const ids = o.bloklar.filter(id => thisOne || B[id]);
     if (!ids.length) return;
     let r;
-    try { r = await istek('/kayitlar', { method: 'POST', govde: { ids } }); } catch { return; }
-    const odak = document.activeElement?.closest?.('.metin[data-id]');
-    const odakId = odak && this.kap.contains(odak) ? odak.dataset.id : null;
-    const imlec = odakId ? imlecAl(odak) : null;
-    const kokEski = B[this.kokId];
-    const yapisal = [], icerik = [];
-    for (const [id, yeni] of Object.entries(r.bloklar)) {
-      const eski = B[id];
-      if (id === odakId && eski) { B[id] = { ...yeni, properties: eski.properties }; continue; }
-      const cocukDegisti = JSON.stringify(eski?.content || []) !== JSON.stringify(yeni.content || []);
-      B[id] = yeni;
-      (cocukDegisti || !eski ? yapisal : icerik).push(id);
+    try { r = await request('/records', { method: 'POST', body: { ids } }); } catch { return; }
+    const focusRing = document.activeElement?.closest?.('.text[data-id]');
+    const focusId = focusRing && this.shell.contains(focusRing) ? focusRing.dataset.id : null;
+    const cursor = focusId ? getCaret(focusRing) : null;
+    const rootOld = B[this.rootId];
+    const structural = [], content = [];
+    for (const [id, newItem] of Object.entries(r.bloklar)) {
+      const old = B[id];
+      if (id === focusId && old) { B[id] = { ...newItem, properties: old.properties }; continue; }
+      const childChanged = JSON.stringify(old?.content || []) !== JSON.stringify(newItem.content || []);
+      B[id] = newItem;
+      (childChanged || !old ? structural : content).push(id);
     }
-    const kok = r.bloklar[this.kokId];
-    if (kok && JSON.stringify(kok.format || {}) !== JSON.stringify(kokEski?.format || {})) { await this.yenile(); return; }
-    if (kok && this.veri?.satir && odakId === null) { await this.yenile(); return; }
-    if (kok && odakId !== this.kokId) {
-      const hb = this.kap.querySelector('.sayfa-baslik');
-      if (hb) metinYaz(hb, B[this.kokId].properties?.title);
-      yay('baslik', { id: this.kokId, metin: baslikMetni(B[this.kokId]) });
+    const rootNode = r.bloklar[this.rootId];
+    if (rootNode && JSON.stringify(rootNode.format || {}) !== JSON.stringify(rootOld?.format || {})) { await this.refresh(); return; }
+    if (rootNode && this.data?.row && focusId === null) { await this.refresh(); return; }
+    if (rootNode && focusId !== this.rootId) {
+      const hb = this.shell.querySelector('.page-title');
+      if (hb) textWrite(hb, B[this.rootId].properties?.title);
+      emit('title', { id: this.rootId, text: titleText(B[this.rootId]) });
     }
-    for (const id of yapisal) id === this.kokId ? this.ebeveynYenile(id) : this.blokYenile(id);
-    for (const id of icerik) if (id !== this.kokId) this.blokYenile(id);
-    if (odakId && odakId !== this.kokId && !this.kap.contains(document.activeElement)) this.odakla(odakId, imlec ?? 'son');
-    for (const id of [...yapisal, ...icerik]) {
-      const el = this.kap.querySelector(`.blok[data-id="${CSS.escape(id)}"]`);
-      if (el) { el.classList.add('canli-isik'); el.dataset.kim = o.kim || ''; setTimeout(() => el.classList.remove('canli-isik'), 1600); }
+    for (const id of structural) id === this.rootId ? this.refreshParent(id) : this.refreshBlock(id);
+    for (const id of content) if (id !== this.rootId) this.refreshBlock(id);
+    if (focusId && focusId !== this.rootId && !this.shell.contains(document.activeElement)) this.focusTo(focusId, cursor ?? 'last_time');
+    for (const id of [...structural, ...content]) {
+      const el = this.shell.querySelector(`.block[data-id="${CSS.escape(id)}"]`);
+      if (el) { el.classList.add('live-light'); el.dataset.who = o.who || ''; setTimeout(() => el.classList.remove('live-light'), 1600); }
     }
   }
 
-  blokYenile(id) {
-    const eski = this.kap.querySelector(`.blok[data-id="${CSS.escape(id)}"]`);
-    // senkron blogun orijinali bu sayfada degilse referanslari, sekme paneliyse sekme blogunu yenile
-    this.kap.querySelectorAll(`.blok[data-senkron="${CSS.escape(id)}"]`).forEach(r => r !== eski && this.blokYenile(r.dataset.id));
-    if (!eski) { if (B[id]?.type === 'tab_panel') this.blokYenile(B[id].parent_id); return; }
+  refreshBlock(id) {
+    const old = this.shell.querySelector(`.block[data-id="${CSS.escape(id)}"]`);
+    // if the original of a synced block is not on this page, refresh its references; if it is in a tab panel, refresh the tab block
+    this.shell.querySelectorAll(`.block[data-sync="${CSS.escape(id)}"]`).forEach(r => r !== old && this.refreshBlock(r.dataset.id));
+    if (!old) { if (B[id]?.type === 'tab_panel') this.refreshBlock(B[id].parent_id); return; }
     const b = B[id];
-    if (!b || b.alive === false) { eski.remove(); return; }
+    if (!b || b.alive === false) { old.remove(); return; }
     let no = 0;
     if (b.type === 'numbered_list') {
-      const y = canli(B[b.parent_id]?.content);
+      const y = live(B[b.parent_id]?.content);
       for (const s of y) { no = B[s].type === 'numbered_list' ? no + 1 : 0; if (s === id) break; }
     }
-    eski.replaceWith(this.blokCiz(id, no, this.derinlik(id)));
+    old.replaceWith(this.blockDraw(id, no, this.depth(id)));
   }
 
-  derinlik(id) {
+  depth(id) {
     let d = 0, p = B[id]?.parent_id;
-    while (p && p !== this.kokId && B[p] && d < 20) { if (B[p].type !== 'column' && B[p].type !== 'column_list') d++; p = B[p].parent_id; }
+    while (p && p !== this.rootId && B[p] && d < 20) { if (B[p].type !== 'column' && B[p].type !== 'column_list') d++; p = B[p].parent_id; }
     return d;
   }
 
-  ebeveynYenile(ebeveynId) {
-    if (ebeveynId === this.kokId) {
-      const kap = this.kap.querySelector('.bloklar');
-      if (!kap) return this.ciz();
-      kap.innerHTML = '';
-      this.cocuklariDoldur(kap, ebeveynId, 0);
-      const oneri = this.kap.querySelector('.bos-ipucu, .bos-oneri');
-      if (oneri && canli(this.kok.content).length) oneri.remove();
+  refreshParent(parentId) {
+    if (parentId === this.rootId) {
+      const holder = this.shell.querySelector('.blocks');
+      if (!holder) return this.drawAll();
+      holder.innerHTML = '';
+      this.fillChildren(holder, parentId, 0);
+      const suggestion = this.shell.querySelector('.empty-hint, .empty-suggestion');
+      if (suggestion && live(this.root.content).length) suggestion.remove();
       return;
     }
-    const b = B[ebeveynId];
-    if (b && b.type === 'column') return this.blokYenile(b.parent_id);
-    this.blokYenile(ebeveynId);
+    const b = B[parentId];
+    if (b && b.type === 'column') return this.refreshBlock(b.parent_id);
+    this.refreshBlock(parentId);
   }
 
-  odakla(id, konum = 0) {
-    const m = this.kap.querySelector(`.metin[data-id="${CSS.escape(id)}"]`);
+  focusTo(id, position = 0) {
+    const m = this.shell.querySelector(`.text[data-id="${CSS.escape(id)}"]`);
     if (!m) return;
     m.focus();
     const b = B[id];
-    const L = b.type === 'code' ? rtMetin(b.properties?.title).length : rtUzunluk(m.dataset.baslik ? this.kok.properties?.title : b.properties?.title);
-    imlecKoy(m, konum === 'son' ? L : Math.min(konum, L));
+    const L = b.type === 'code' ? rtText(b.properties?.title).length : rtLength(m.dataset.title ? this.root.properties?.title : b.properties?.title);
+    setCaret(m, position === 'last_time' ? L : Math.min(position, L));
   }
 
-  blogaGit(id) {
-    const el = this.kap.querySelector(`.blok[data-id="${CSS.escape(id)}"]`);
+  goToBlock(id) {
+    const el = this.shell.querySelector(`.block[data-id="${CSS.escape(id)}"]`);
     if (!el) return;
     el.scrollIntoView({ block: 'center' });
-    el.classList.add('parla');
-    setTimeout(() => el.classList.remove('parla'), 1600);
+    el.classList.add('glow');
+    setTimeout(() => el.classList.remove('glow'), 1600);
   }
 
-  baslikYansit({ id }) {
-    if (!this.kokId) return;
-    this.kap.querySelectorAll(`.sayfa-bag[data-git="${CSS.escape(id)}"] .sayfa-bag-ad`).forEach(e => { e.textContent = baslikMetni(B[id]) || 'Adsız'; });
-    this.kap.querySelectorAll(`.bahsetme[data-p="${CSS.escape(id)}"] u`).forEach(e => { e.textContent = baslikMetni(B[id]) || 'Adsız'; });
+  titleYansit({ id }) {
+    if (!this.rootId) return;
+    this.shell.querySelectorAll(`.page-badge[data-go="${CSS.escape(id)}"] .page-badge-name`).forEach(e => { e.textContent = titleText(B[id]) || 'Untitled'; });
+    this.shell.querySelectorAll(`.mention[data-p="${CSS.escape(id)}"] u`).forEach(e => { e.textContent = titleText(B[id]) || 'Untitled'; });
   }
 
-  async geriBaglantilar() {
-    const id = this.kokId;
+  async backlinks() {
+    const id = this.rootId;
     try {
-      const liste = await istek('/geri-baglantilar/' + id);
-      if (id !== this.kokId || !liste.length) return;
-      const ic = h('div', { class: 'geri-baglanti-liste', hidden: true },
-        ...liste.map(s => h('a', { class: 'geri-baglanti', dataset: { git: s.id } }, (s.ikon || '📄') + ' ' + s.baslik)));
-      this.geriBaglantiKap.append(h('button', { class: 'kucuk-dugme', text: `↗ ${liste.length} geri bağlantı`, onclick: () => { ic.hidden = !ic.hidden; } }), ic);
-    } catch { /* sessiz */ }
+      const list = await request('/backlinks/' + id);
+      if (id !== this.rootId || !list.length) return;
+      const inner = h('div', { class: 'back-connection-list', hidden: true },
+        ...list.map(s => h('a', { class: 'back-connection', dataset: { go: s.id } }, (s.icon || '📄') + ' ' + s.title)));
+      this.backlinkContainer.append(h('button', { class: 'small-button', text: `↗ ${list.length} back connection`, onclick: () => { inner.hidden = !inner.hidden; } }), inner);
+    } catch { /* silent */ }
   }
 
   // yazma
-  metinKaydet(id, rt) {
-    gecikmeli('t:' + id, op.set('block', id, ['properties', 'title'], rt));
+  textSave(id, rt) {
+    delayed('t:' + id, op.set('block', id, ['properties', 'title'], rt));
   }
 
-  girdi(e) {
-    const m = e.target.closest?.('.metin');
-    if (!m || !this.kap.contains(m)) return;
-    if (m.dataset.baslik) return this.baslikGirdi(m);
-    if (m.classList.contains('hucre')) {
-      const rid = m.dataset.satir, col = m.dataset.sutun;
+  inputValue(e) {
+    const m = e.target.closest?.('.text');
+    if (!m || !this.shell.contains(m)) return;
+    if (m.dataset.title) return this.titleGirdi(m);
+    if (m.classList.contains('cell')) {
+      const rid = m.dataset.row, col = m.dataset.column;
       const rt = domRt(m);
       (B[rid].properties ||= {})[col] = rt;
-      gecikmeli('h:' + rid + col, op.set('block', rid, ['properties', col], rt));
+      delayed('h:' + rid + col, op.set('block', rid, ['properties', col], rt));
       return;
     }
     const id = m.dataset.id;
@@ -1144,154 +1138,154 @@ export class Sayfa {
     if (b.type === 'code') {
       const t = m.textContent.replace(/​/g, '');
       b.properties = { ...b.properties, title: t ? [[t]] : [] };
-      m.classList.toggle('bos', !t);
-      this.metinKaydet(id, b.properties.title);
+      m.classList.toggle('empty', !t);
+      this.textSave(id, b.properties.title);
       return;
     }
     const rt = domRt(m);
     b.properties = { ...b.properties, title: rt };
-    m.classList.toggle('bos', !rtUzunluk(rt));
+    m.classList.toggle('empty', !rtLength(rt));
     if (e.inputType === 'insertText' && !e.isComposing) {
-      if (this.mdBlok(m, b, e.data)) return;
-      if (this.mdSatirIci(m, b)) return;
+      if (this.mdBlock(m, b, e.data)) return;
+      if (this.mdRowInner(m, b)) return;
     }
-    this.metinKaydet(id, rt);
-    this.menuTakip(m, e);
+    this.textSave(id, rt);
+    this.menuTrack(m, e);
   }
 
-  baslikGirdi(m) {
+  titleGirdi(m) {
     const rt = domRt(m).filter(p => !(p[1] || []).some(x => ['p', 'd', 'e'].includes(x[0])));
-    const b = this.kok;
+    const b = this.root;
     b.properties = { ...b.properties, title: rt };
-    m.classList.toggle('bos', !rtUzunluk(rt));
-    const ad = rtMetin(rt);
-    gecikmeli('t:' + b.id, op.set('block', b.id, ['properties', 'title'], rt));
-    if (b.type === 'collection_view_page' && b.collection_id) gecikmeli('k:' + b.collection_id, op.set('collection', b.collection_id, ['name'], ad));
-    const s = durum.sayfalar.get(b.id);
-    if (s) s.baslik = ad || 'Adsız';
-    yay('baslik', { id: b.id, metin: ad });
+    m.classList.toggle('empty', !rtLength(rt));
+    const label = rtText(rt);
+    delayed('t:' + b.id, op.set('block', b.id, ['properties', 'title'], rt));
+    if (b.type === 'collection_view_page' && b.collection_id) delayed('k:' + b.collection_id, op.set('collection', b.collection_id, ['name'], label));
+    const s = appState.pages.get(b.id);
+    if (s) s.title = label || 'Untitled';
+    emit('title', { id: b.id, text: label });
   }
 
-  mdBlok(m, b, veri) {
-    if (!METIN_TIPLERI.has(b.type)) return false;
-    const c = imlecAl(m);
+  mdBlock(m, b, data) {
+    if (!TEXT_TYPES.has(b.type)) return false;
+    const c = getCaret(m);
     const rt = b.properties.title;
-    const metin = rtMetin(rt);
-    const once = metin.slice(0, c);
-    const KURAL = { '#': 'heading1', '##': 'heading2', '###': 'heading3', '####': 'heading4', '-': 'bulleted_list', '*': 'bulleted_list', '+': 'bulleted_list', '1.': 'numbered_list', '[]': 'todo', '[ ]': 'todo', '>': 'toggle', '"': 'quote', '|': 'quote' };
-    if (veri === ' ' && KURAL[once.slice(0, -1)] && b.type !== 'code') {
-      const tip = KURAL[once.slice(0, -1)];
-      if (tip === b.type && tip !== 'text') return false;
-      this.tipDegistir(b.id, tip, { rt: rtDilim(rt, c), imlec: 0 });
+    const text = rtText(rt);
+    const earlier = text.slice(0, c);
+    const RULE = { '#': 'heading1', '##': 'heading2', '###': 'heading3', '####': 'heading4', '-': 'bulleted_list', '*': 'bulleted_list', '+': 'bulleted_list', '1.': 'numbered_list', '[]': 'todo', '[ ]': 'todo', '>': 'toggle', '"': 'quote', '|': 'quote' };
+    if (data === ' ' && RULE[earlier.slice(0, -1)] && b.type !== 'code') {
+      const type = RULE[earlier.slice(0, -1)];
+      if (type === b.type && type !== 'text') return false;
+      this.typeChange(b.id, type, { rt: rtSlice(rt, c), cursor: 0 });
       return true;
     }
-    if (veri === '`' && once === '```') {
-      this.tipDegistir(b.id, 'code', { rt: rtDilim(rt, c), imlec: 0 });
+    if (data === '`' && earlier === '```') {
+      this.typeChange(b.id, 'code', { rt: rtSlice(rt, c), cursor: 0 });
       return true;
     }
-    if (veri === '-' && metin === '---') {
-      const sonraki = blokOlusturOps(b.parent_id, { konum: { after: b.id } });
-      bekleyeniAl('t:' + b.id);
+    if (data === '-' && text === '---') {
+      const next = createBlockOps(b.parent_id, { placeInfo: { after: b.id } });
+      takePending('t:' + b.id);
       b.type = 'divider'; b.properties.title = [];
-      tx([op.set('block', b.id, ['type'], 'divider'), op.set('block', b.id, ['properties', 'title'], []), ...sonraki.ops]);
-      this.ebeveynYenile(b.parent_id);
-      this.odakla(sonraki.id, 0);
+      tx([op.set('block', b.id, ['type'], 'divider'), op.set('block', b.id, ['properties', 'title'], []), ...next.ops]);
+      this.refreshParent(b.parent_id);
+      this.focusTo(next.id, 0);
       return true;
     }
     return false;
   }
 
-  mdSatirIci(m, b) {
-    const c = imlecAl(m);
+  mdRowInner(m, b) {
+    const c = getCaret(m);
     if (c === null) return false;
     const rt = b.properties.title;
-    const once = rtMetin(rt).slice(0, c);
-    const KURALLAR = [
+    const earlier = rtText(rt).slice(0, c);
+    const RULE_LIST = [
       [/\*\*([^*\n]+)\*\*$/, 2, ['b']], [/~~([^~\n]+)~~$/, 2, ['s']], [/(?:^|[^*])\*([^*\n]+)\*$/, 1, ['i']],
       [/(?:^|[^_\w])_([^_\n]+)_$/, 1, ['i']], [/`([^`\n]+)`$/, 1, ['c']], [/\$\$([^$\n]+)\$\$$/, 2, 'denklem'],
     ];
-    for (const [re, n, isaret] of KURALLAR) {
-      const mm = re.exec(once);
+    for (const [re, n, marker] of RULE_LIST) {
+      const mm = re.exec(earlier);
       if (!mm) continue;
-      const ic = mm[1];
-      const bas = c - ic.length - 2 * n;
-      let yeni;
-      let son;
-      if (isaret === 'denklem') {
-        yeni = rtBirlestir(rtDilim(rt, 0, bas), [['⁍', [['e', ic]]]], rtDilim(rt, c));
-        son = bas + 1;
+      const inner = mm[1];
+      const rangeStart = c - inner.length - 2 * n;
+      let newItem;
+      let lastItem;
+      if (marker === 'denklem') {
+        newItem = rtMerge(rtSlice(rt, 0, rangeStart), [['⁍', [['e', inner]]]], rtSlice(rt, c));
+        lastItem = rangeStart + 1;
       } else {
-        yeni = rtBirlestir(rtDilim(rt, 0, bas), rtBicim(rtDilim(rt, bas + n, c - n), 0, ic.length, isaret, true), rtDilim(rt, c));
-        son = bas + ic.length;
+        newItem = rtMerge(rtSlice(rt, 0, rangeStart), rtFormat(rtSlice(rt, rangeStart + n, c - n), 0, inner.length, marker, true), rtSlice(rt, c));
+        lastItem = rangeStart + inner.length;
       }
-      b.properties.title = yeni;
-      metinYaz(m, yeni);
-      imlecKoy(m, son);
-      this.imleciDisariAl(m);
-      this.metinKaydet(b.id, yeni);
+      b.properties.title = newItem;
+      textWrite(m, newItem);
+      setCaret(m, lastItem);
+      this.caretOut(m);
+      this.textSave(b.id, newItem);
       return true;
     }
     return false;
   }
 
-  // Bicimli metnin sonundaki imleci bicimin disina cikarir (yazilan yeni metin kalin olmasin).
-  imleciDisariAl(m) {
+  // Moves the cursor at the end of formatted text out of the format (so new text is not bold).
+  caretOut(m) {
     const s = getSelection();
     if (!s.rangeCount) return;
     let n = s.getRangeAt(0).startContainer;
     if (n.nodeType === 3 && s.getRangeAt(0).startOffset !== n.length) return;
-    let dis = null;
-    while (n && n !== m) { if (n.nodeType === 1 && /^(B|I|U|S|CODE|A|SPAN)$/.test(n.nodeName)) dis = n; n = n.parentNode; }
-    if (!dis) return;
-    const bosluk = document.createTextNode('​');
-    dis.after(bosluk);
+    let outer = null;
+    while (n && n !== m) { if (n.nodeType === 1 && /^(B|I|U|S|CODE|A|SPAN)$/.test(n.nodeName)) outer = n; n = n.parentNode; }
+    if (!outer) return;
+    const gap = document.createTextNode('​');
+    outer.after(gap);
     const r = document.createRange();
-    r.setStart(bosluk, 1);
+    r.setStart(gap, 1);
     s.removeAllRanges();
     s.addRange(r);
   }
 
-  tipDegistir(id, tip, { rt, imlec, format } = {}) {
+  typeChange(id, type, { rt, cursor, format } = {}) {
     const b = B[id];
     const ops = [];
-    const bekleyen = bekleyeniAl('t:' + id);
-    const eskiTip = b.type;
-    b.type = tip;
-    ops.push(op.set('block', id, ['type'], tip));
+    const pendingList = takePending('t:' + id);
+    const oldType = b.type;
+    b.type = type;
+    ops.push(op.set('block', id, ['type'], type));
     if (rt !== undefined) { b.properties = { ...b.properties, title: rt }; ops.push(op.set('block', id, ['properties', 'title'], rt)); }
-    else if (bekleyen) ops.push(bekleyen);
-    if (tip === 'code' && rt === undefined) {
-      const duz = rtMetin(b.properties.title);
-      b.properties.title = duz ? [[duz]] : [];
+    else if (pendingList) ops.push(pendingList);
+    if (type === 'code' && rt === undefined) {
+      const plainFlat = rtText(b.properties.title);
+      b.properties.title = plainFlat ? [[plainFlat]] : [];
       ops.push(op.set('block', id, ['properties', 'title'], b.properties.title));
     }
     for (const [k, v] of Object.entries(format || {})) { b.format = { ...b.format, [k]: v }; ops.push(op.set('block', id, ['format', k], v)); }
     tx(ops);
-    if (tip === 'page' || eskiTip === 'page') yay('agac', null);
-    const ebeveyn = b.parent_id;
-    if (tip === 'numbered_list' || eskiTip === 'numbered_list') this.ebeveynYenile(ebeveyn); else this.blokYenile(id);
-    if (imlec !== undefined) this.odakla(id, imlec);
+    if (type === 'page' || oldType === 'page') emit('tree', null);
+    const parent = b.parent_id;
+    if (type === 'numbered_list' || oldType === 'numbered_list') this.refreshParent(parent); else this.refreshBlock(id);
+    if (cursor !== undefined) this.focusTo(id, cursor);
     return ops;
   }
 
   // klavye
-  tus(e) {
-    if (this.acikMenu && (this.slash || this.bahset)) {
-      if (e.key === 'Escape') { e.preventDefault(); this.menuKapat(); return; }
-      if (['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key) && this.acikMenu.tus(e)) { e.preventDefault(); return; }
+  pressedKey(e) {
+    if (this.openMenu && (this.slash || this.mentionMenu)) {
+      if (e.key === 'Escape') { e.preventDefault(); this.menuClose(); return; }
+      if (['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key) && this.openMenu.keyValue(e)) { e.preventDefault(); return; }
     }
-    const m = e.target.closest?.('.metin');
-    if (!m || !this.kap.contains(m)) return;
+    const m = e.target.closest?.('.text');
+    if (!m || !this.shell.contains(m)) return;
     const ctrl = e.ctrlKey || e.metaKey;
-    if (m.dataset.baslik) {
-      if (e.key === 'Enter') { e.preventDefault(); this.baslikEnter(); }
-      else if (e.key === 'ArrowDown') { const ilk = this.duzenlenebilirler()[1]; if (ilk) { e.preventDefault(); this.odakla(ilk.dataset.id, 0); } }
+    if (m.dataset.title) {
+      if (e.key === 'Enter') { e.preventDefault(); this.titleEnter(); }
+      else if (e.key === 'ArrowDown') { const first = this.editable()[1]; if (first) { e.preventDefault(); this.focusTo(first.dataset.id, 0); } }
       return;
     }
-    if (m.classList.contains('hucre')) return this.hucreTus(e, m);
-    if (m.classList.contains('altyazi')) {
-      if (e.key === 'Enter') { e.preventDefault(); const o = this.komsuMetin(m, 1); if (o) this.odakla(o.dataset.id, 0); }
-      if (e.key === 'Backspace' && imlecAl(m) === 0 && getSelection().isCollapsed) e.preventDefault();
+    if (m.classList.contains('cell')) return this.cellKey(e, m);
+    if (m.classList.contains('caption')) {
+      if (e.key === 'Enter') { e.preventDefault(); const o = this.komsuText(m, 1); if (o) this.focusTo(o.dataset.id, 0); }
+      if (e.key === 'Backspace' && getCaret(m) === 0 && getSelection().isCollapsed) e.preventDefault();
       return;
     }
     const id = m.dataset.id;
@@ -1300,1384 +1294,1384 @@ export class Sayfa {
     const k = e.key.toLowerCase();
 
     if (ctrl && !e.shiftKey && !e.altKey) {
-      const bicim = { b: ['b'], i: ['i'], u: ['_'], e: ['c'] }[k];
-      if (bicim && b.type !== 'code') { e.preventDefault(); this.bicimUygula(m, bicim); return; }
-      if (k === 'k' && b.type !== 'code') { e.preventDefault(); this.baglantiEkle(m); return; }
-      if (k === 'd') { e.preventDefault(); this.cogalt([id]); return; }
+      const styleText = { b: ['b'], i: ['i'], u: ['_'], e: ['c'] }[k];
+      if (styleText && b.type !== 'code') { e.preventDefault(); this.formatApply(m, styleText); return; }
+      if (k === 'k' && b.type !== 'code') { e.preventDefault(); this.linkAdd(m); return; }
+      if (k === 'd') { e.preventDefault(); this.multiply([id]); return; }
       if (e.key === 'Enter') {
         e.preventDefault();
-        if (b.type === 'todo') this.todoDegistir(id);
-        if (b.type === 'toggle') this.toggleDegistir(id);
+        if (b.type === 'todo') this.todoChange(id);
+        if (b.type === 'toggle') this.toggleChange(id);
         return;
       }
     }
-    if (ctrl && e.shiftKey && k === 's') { e.preventDefault(); this.bicimUygula(m, ['s']); return; }
-    if (ctrl && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); this.yukariAsagiTasi(id, e.key === 'ArrowUp' ? -1 : 1); return; }
+    if (ctrl && e.shiftKey && k === 's') { e.preventDefault(); this.formatApply(m, ['s']); return; }
+    if (ctrl && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); this.moveUpDown(id, e.key === 'ArrowUp' ? -1 : 1); return; }
     if (ctrl && e.altKey && /^[0-9]$/.test(e.key)) {
-      const tip = ['text', 'heading1', 'heading2', 'heading3', 'todo', 'bulleted_list', 'numbered_list', 'toggle', 'code', 'page'][+e.key];
+      const type = ['text', 'heading1', 'heading2', 'heading3', 'todo', 'bulleted_list', 'numbered_list', 'toggle', 'code', 'page'][+e.key];
       e.preventDefault();
-      this.donustur(id, tip);
+      this.convert(id, type);
       return;
     }
 
     if (b.type === 'code') {
       if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); return; }
-      if (e.key === 'Enter' && !ctrl) { e.preventDefault(); this.kodSatirSonu(m, b); return; }
+      if (e.key === 'Enter' && !ctrl) { e.preventDefault(); this.kodRowSonu(m, b); return; }
     }
 
     switch (e.key) {
       case 'Enter':
-        if (e.shiftKey) { e.preventDefault(); this.satirSonu(m, b); return; }
+        if (e.shiftKey) { e.preventDefault(); this.rowEnd(m, b); return; }
         e.preventDefault();
         this.enter(id, m);
         return;
       case 'Backspace': {
-        const s = secimAraligi(m);
-        if (s && s.bos && s.a === 0) { e.preventDefault(); this.geriSil(id); }
+        const s = selectionRange(m);
+        if (s && s.emptyFlag && s.a === 0) { e.preventDefault(); this.backlinkDelete(id); }
         return;
       }
       case 'Delete': {
-        const s = secimAraligi(m);
-        const L = b.type === 'code' ? rtMetin(b.properties.title).length : rtUzunluk(b.properties.title);
-        if (s && s.bos && s.a === L) { const sonraki = this.komsuMetin(m, 1); if (sonraki && !sonraki.dataset.baslik) { e.preventDefault(); this.birlestir(id, sonraki.dataset.id); } }
+        const s = selectionRange(m);
+        const L = b.type === 'code' ? rtText(b.properties.title).length : rtLength(b.properties.title);
+        if (s && s.emptyFlag && s.a === L) { const next = this.komsuText(m, 1); if (next && !next.dataset.title) { e.preventDefault(); this.mergeCells(id, next.dataset.id); } }
         return;
       }
       case 'Tab':
         e.preventDefault();
-        e.shiftKey ? this.cikinti(id) : this.girinti(id);
+        e.shiftKey ? this.bulge(id) : this.indent(id);
         return;
       case 'ArrowUp':
-        if (ilkSatirda(m)) { const o = this.komsuMetin(m, -1); if (o) { e.preventDefault(); this.odakla(o.dataset.id, 'son'); } }
+        if (onFirstLine(m)) { const o = this.komsuText(m, -1); if (o) { e.preventDefault(); this.focusTo(o.dataset.id, 'last_time'); } }
         return;
       case 'ArrowDown':
-        if (sonSatirda(m)) { const o = this.komsuMetin(m, 1); if (o) { e.preventDefault(); this.odakla(o.dataset.id, 0); } }
+        if (onLastLine(m)) { const o = this.komsuText(m, 1); if (o) { e.preventDefault(); this.focusTo(o.dataset.id, 0); } }
         return;
       case 'ArrowLeft': {
-        const s = secimAraligi(m);
-        if (s && s.bos && s.a === 0) { const o = this.komsuMetin(m, -1); if (o) { e.preventDefault(); this.odakla(o.dataset.id, 'son'); } }
+        const s = selectionRange(m);
+        if (s && s.emptyFlag && s.a === 0) { const o = this.komsuText(m, -1); if (o) { e.preventDefault(); this.focusTo(o.dataset.id, 'last_time'); } }
         return;
       }
       case 'ArrowRight': {
-        const s = secimAraligi(m);
-        const L = rtUzunluk(b.properties.title);
-        if (s && s.bos && s.a >= L) { const o = this.komsuMetin(m, 1); if (o) { e.preventDefault(); this.odakla(o.dataset.id, 0); } }
+        const s = selectionRange(m);
+        const L = rtLength(b.properties.title);
+        if (s && s.emptyFlag && s.a >= L) { const o = this.komsuText(m, 1); if (o) { e.preventDefault(); this.focusTo(o.dataset.id, 0); } }
         return;
       }
       case 'Escape':
         e.preventDefault();
         m.blur();
-        this.sec([id]);
+        this.choice([id]);
         return;
     }
   }
 
-  duzenlenebilirler() {
-    return [...this.kap.querySelectorAll('.metin:not(.hucre)')].filter(x => !x.closest('.db, .yorum-kutu, .satir-ozellik'));
+  editable() {
+    return [...this.shell.querySelectorAll('.text:not(.cell)')].filter(x => !x.closest('.db, .comment-box, .row-property'));
   }
-  komsuMetin(m, yon) {
-    const liste = this.duzenlenebilirler();
-    const i = liste.indexOf(m);
-    return liste[i + yon] || null;
+  komsuText(m, dirValue) {
+    const list = this.editable();
+    const i = list.indexOf(m);
+    return list[i + dirValue] || null;
   }
 
-  baslikEnter() {
-    const b = this.kok;
+  titleEnter() {
+    const b = this.root;
     if (b.type === 'collection_view_page') return;
-    const r = blokOlusturOps(b.id, { konum: { basa: true } });
+    const r = createBlockOps(b.id, { placeInfo: { basa: true } });
     tx(r.ops);
-    this.ebeveynYenile(b.id);
-    this.odakla(r.id, 0);
+    this.refreshParent(b.id);
+    this.focusTo(r.id, 0);
   }
 
-  satirSonu(m, b) {
-    const s = secimAraligi(m);
+  rowEnd(m, b) {
+    const s = selectionRange(m);
     const rt = b.properties.title;
-    const yeni = rtBirlestir(rtDilim(rt, 0, s.a), [['\n']], rtDilim(rt, s.b));
-    b.properties.title = yeni;
-    metinYaz(m, yeni);
-    imlecKoy(m, s.a + 1);
-    this.metinKaydet(b.id, yeni);
+    const newItem = rtMerge(rtSlice(rt, 0, s.a), [['\n']], rtSlice(rt, s.b));
+    b.properties.title = newItem;
+    textWrite(m, newItem);
+    setCaret(m, s.a + 1);
+    this.textSave(b.id, newItem);
   }
 
-  kodSatirSonu(m, b) {
-    const s = secimAraligi(m);
-    const metin = rtMetin(b.properties.title);
-    const satirBasi = metin.lastIndexOf('\n', s.a - 1) + 1;
-    const girinti = /^[ \t]*/.exec(metin.slice(satirBasi, s.a))[0] + (/[:{([]\s*$/.test(metin.slice(satirBasi, s.a)) ? '  ' : '');
-    const yeni = metin.slice(0, s.a) + '\n' + girinti + metin.slice(s.b);
-    b.properties.title = [[yeni]];
-    m.innerHTML = kodRenklendir(yeni, m.dataset.dil) + (yeni.endsWith('\n') ? '<br>' : '');
-    imlecKoy(m, s.a + 1 + girinti.length);
-    this.metinKaydet(b.id, b.properties.title);
+  kodRowSonu(m, b) {
+    const s = selectionRange(m);
+    const text = rtText(b.properties.title);
+    const rowStart = text.lastIndexOf('\n', s.a - 1) + 1;
+    const indent = /^[ \t]*/.exec(text.slice(rowStart, s.a))[0] + (/[:{([]\s*$/.test(text.slice(rowStart, s.a)) ? '  ' : '');
+    const newItem = text.slice(0, s.a) + '\n' + indent + text.slice(s.b);
+    b.properties.title = [[newItem]];
+    m.innerHTML = highlightCode(newItem, m.dataset.language) + (newItem.endsWith('\n') ? '<br>' : '');
+    setCaret(m, s.a + 1 + indent.length);
+    this.textSave(b.id, b.properties.title);
   }
 
   enter(id, m) {
     const b = B[id];
     const rt = b.properties.title || [];
-    const s = secimAraligi(m) || { a: rtUzunluk(rt), b: rtUzunluk(rt) };
-    if (LISTE_TIPLERI.has(b.type) && !rtUzunluk(rt)) {
+    const s = selectionRange(m) || { a: rtLength(rt), b: rtLength(rt) };
+    if (LIST_TYPES.has(b.type) && !rtLength(rt)) {
       const p = B[b.parent_id];
-      if (p && p.id !== this.kokId && LISTE_TIPLERI.has(p.type)) this.cikinti(id);
-      else this.tipDegistir(id, 'text', { imlec: 0 });
+      if (p && p.id !== this.rootId && LIST_TYPES.has(p.type)) this.bulge(id);
+      else this.typeChange(id, 'text', { cursor: 0 });
       return;
     }
-    const ayniTip = ['bulleted_list', 'numbered_list', 'todo', 'toggle'].includes(b.type) ? b.type : 'text';
-    if (s.a === 0 && rtUzunluk(rt) > 0) {
-      const r = blokOlusturOps(b.parent_id, { tip: ayniTip, konum: { before: id }, format: ayniTip === 'todo' ? { checked: false } : {} });
+    const sameType = ['bulleted_list', 'numbered_list', 'todo', 'toggle'].includes(b.type) ? b.type : 'text';
+    if (s.a === 0 && rtLength(rt) > 0) {
+      const r = createBlockOps(b.parent_id, { type: sameType, placeInfo: { before: id }, format: sameType === 'todo' ? { checked: false } : {} });
       tx(r.ops);
-      this.ebeveynYenile(b.parent_id);
-      this.odakla(id, 0);
+      this.refreshParent(b.parent_id);
+      this.focusTo(id, 0);
       return;
     }
-    const sol = rtDilim(rt, 0, s.a), sag = rtDilim(rt, s.b);
-    bekleyeniAl('t:' + id);
-    b.properties.title = sol;
-    const ops = [op.set('block', id, ['properties', 'title'], sol)];
+    const leftSide = rtSlice(rt, 0, s.a), rightSide = rtSlice(rt, s.b);
+    takePending('t:' + id);
+    b.properties.title = leftSide;
+    const ops = [op.set('block', id, ['properties', 'title'], leftSide)];
     let r;
-    if (b.type === 'toggle' && toggleAcik(id)) {
-      r = blokOlusturOps(id, { tip: 'text', rt: sag, konum: { basa: true } });
+    if (b.type === 'toggle' && toggleOpen(id)) {
+      r = createBlockOps(id, { type: 'text', rt: rightSide, placeInfo: { basa: true } });
     } else {
-      r = blokOlusturOps(b.parent_id, { tip: ayniTip, rt: sag, konum: { after: id }, format: ayniTip === 'todo' ? { checked: false } : {} });
+      r = createBlockOps(b.parent_id, { type: sameType, rt: rightSide, placeInfo: { after: id }, format: sameType === 'todo' ? { checked: false } : {} });
     }
     tx([...ops, ...r.ops]);
-    this.ebeveynYenile(B[r.id].parent_id);
-    this.odakla(r.id, 0);
+    this.refreshParent(B[r.id].parent_id);
+    this.focusTo(r.id, 0);
   }
 
-  geriSil(id) {
+  backlinkDelete(id) {
     const b = B[id];
-    if (b.type !== 'text' && METIN_TIPLERI.has(b.type)) { this.tipDegistir(id, 'text', { imlec: 0 }); return; }
+    if (b.type !== 'text' && TEXT_TYPES.has(b.type)) { this.typeChange(id, 'text', { cursor: 0 }); return; }
     const p = B[b.parent_id];
-    if (p && p.id !== this.kokId && LISTE_TIPLERI.has(p.type) && b.type === 'text' && canli(p.content).at(-1) === id) { this.cikinti(id); return; }
-    const m = this.kap.querySelector(`.metin[data-id="${CSS.escape(id)}"]`);
-    const onceki = m && this.komsuMetin(m, -1);
-    const bos = b.type === 'code' ? !rtMetin(b.properties?.title) : !rtUzunluk(b.properties?.title);
-    if (!onceki) return;
-    if (onceki.dataset.baslik) {
-      if (bos && canli(this.kok.content).length > 1) { tx(blokSilOps(id)); this.ebeveynYenile(b.parent_id); }
-      this.odakla(this.kokId, 'son');
+    if (p && p.id !== this.rootId && LIST_TYPES.has(p.type) && b.type === 'text' && live(p.content).at(-1) === id) { this.bulge(id); return; }
+    const m = this.shell.querySelector(`.text[data-id="${CSS.escape(id)}"]`);
+    const previous = m && this.komsuText(m, -1);
+    const blank = b.type === 'code' ? !rtText(b.properties?.title) : !rtLength(b.properties?.title);
+    if (!previous) return;
+    if (previous.dataset.title) {
+      if (blank && live(this.root.content).length > 1) { tx(deleteBlockOps(id)); this.refreshParent(b.parent_id); }
+      this.focusTo(this.rootId, 'last_time');
       return;
     }
-    // onceki duzenlenebilir blok ile aradaki duzenlenemeyen bloklar (ayirici, resim...) varsa once onlari sil
-    const kardesler = canli(B[b.parent_id]?.content);
-    const i = kardesler.indexOf(id);
-    const oncekiKardes = i > 0 ? B[kardesler[i - 1]] : null;
-    if (oncekiKardes && !METIN_TIPLERI.has(oncekiKardes.type) && oncekiKardes.type !== 'code' && !canli(oncekiKardes.content).length) {
-      if (bos) { tx(blokSilOps(id)); this.ebeveynYenile(b.parent_id); this.sec([oncekiKardes.id]); }
-      else { tx(blokSilOps(oncekiKardes.id)); this.ebeveynYenile(b.parent_id); this.odakla(id, 0); }
+    // if there are non-editable blocks (divider, image...) between the previous editable block and this one, delete them first
+    const siblings = live(B[b.parent_id]?.content);
+    const i = siblings.indexOf(id);
+    const previousSibling = i > 0 ? B[siblings[i - 1]] : null;
+    if (previousSibling && !TEXT_TYPES.has(previousSibling.type) && previousSibling.type !== 'code' && !live(previousSibling.content).length) {
+      if (blank) { tx(deleteBlockOps(id)); this.refreshParent(b.parent_id); this.choice([previousSibling.id]); }
+      else { tx(deleteBlockOps(previousSibling.id)); this.refreshParent(b.parent_id); this.focusTo(id, 0); }
       return;
     }
-    this.birlestir(onceki.dataset.id, id);
+    this.mergeCells(previous.dataset.id, id);
   }
 
-  birlestir(hedefId, kaynakId) {
-    const hedef = B[hedefId], kaynak = B[kaynakId];
-    if (!hedef || !kaynak || hedef.type === 'code' || kaynak.type === 'code' && hedef.type !== 'code') {
-      if (kaynak && !rtUzunluk(kaynak.properties?.title)) { tx(blokSilOps(kaynakId)); this.ebeveynYenile(kaynak.parent_id); this.odakla(hedefId, 'son'); }
+  mergeCells(targetId, sourceId) {
+    const target = B[targetId], source = B[sourceId];
+    if (!target || !source || target.type === 'code' || source.type === 'code' && target.type !== 'code') {
+      if (source && !rtLength(source.properties?.title)) { tx(deleteBlockOps(sourceId)); this.refreshParent(source.parent_id); this.focusTo(targetId, 'last_time'); }
       return;
     }
-    bekleyeniAl('t:' + hedefId);
-    bekleyeniAl('t:' + kaynakId);
-    const L = rtUzunluk(hedef.properties.title);
-    const yeni = rtBirlestir(hedef.properties.title, kaynak.properties.title);
-    hedef.properties.title = yeni;
-    const ops = [op.set('block', hedefId, ['properties', 'title'], yeni)];
-    let son = canli(hedef.content).at(-1);
-    for (const c of canli(kaynak.content)) { ops.push(...tasimaOps(c, hedefId, 'block', son ? { after: son } : {})); son = c; }
-    const kaynakEbeveyn = kaynak.parent_id;
-    ops.push(...blokSilOps(kaynakId));
+    takePending('t:' + targetId);
+    takePending('t:' + sourceId);
+    const L = rtLength(target.properties.title);
+    const newItem = rtMerge(target.properties.title, source.properties.title);
+    target.properties.title = newItem;
+    const ops = [op.set('block', targetId, ['properties', 'title'], newItem)];
+    let lastItem = live(target.content).at(-1);
+    for (const c of live(source.content)) { ops.push(...moveOps(c, targetId, 'block', lastItem ? { after: lastItem } : {})); lastItem = c; }
+    const sourceParent = source.parent_id;
+    ops.push(...deleteBlockOps(sourceId));
     tx(ops);
-    this.ebeveynYenile(kaynakEbeveyn);
-    if (hedef.parent_id !== kaynakEbeveyn) this.ebeveynYenile(hedef.parent_id);
-    this.odakla(hedefId, L);
+    this.refreshParent(sourceParent);
+    if (target.parent_id !== sourceParent) this.refreshParent(target.parent_id);
+    this.focusTo(targetId, L);
   }
 
-  girinti(id) {
+  indent(id) {
     const b = B[id];
-    const kardesler = canli(B[b.parent_id]?.content);
-    const i = kardesler.indexOf(id);
+    const siblings = live(B[b.parent_id]?.content);
+    const i = siblings.indexOf(id);
     if (i <= 0) return;
-    const yeniEbeveyn = B[kardesler[i - 1]];
-    if (!COCUK_ALABILIR.has(yeniEbeveyn.type) || yeniEbeveyn.type === 'column') return;
-    const c = this.imlecNerede(id);
-    const eski = b.parent_id;
-    const son = canli(yeniEbeveyn.content).at(-1);
-    tx(tasimaOps(id, yeniEbeveyn.id, 'block', son ? { after: son } : {}));
-    if (yeniEbeveyn.type === 'toggle') localStorage.setItem('toggle:' + yeniEbeveyn.id, '1');
-    this.ebeveynYenile(eski);
-    this.odakla(id, c);
+    const newParent = B[siblings[i - 1]];
+    if (!CAN_HAVE_CHILDREN.has(newParent.type) || newParent.type === 'column') return;
+    const c = this.caretWhere(id);
+    const old = b.parent_id;
+    const lastItem = live(newParent.content).at(-1);
+    tx(moveOps(id, newParent.id, 'block', lastItem ? { after: lastItem } : {}));
+    if (newParent.type === 'toggle') localStorage.setItem('toggle:' + newParent.id, '1');
+    this.refreshParent(old);
+    this.focusTo(id, c);
   }
 
-  cikinti(id) {
+  bulge(id) {
     const b = B[id];
     const p = B[b.parent_id];
-    if (!p || p.id === this.kokId || p.type === 'column' || p.parent_table === 'space') return;
-    const c = this.imlecNerede(id);
-    tx(tasimaOps(id, p.parent_id, p.parent_table || 'block', { after: p.id }));
-    this.ebeveynYenile(p.parent_id === this.kokId ? this.kokId : p.parent_id);
-    this.odakla(id, c);
+    if (!p || p.id === this.rootId || p.type === 'column' || p.parent_table === 'space') return;
+    const c = this.caretWhere(id);
+    tx(moveOps(id, p.parent_id, p.parent_table || 'block', { after: p.id }));
+    this.refreshParent(p.parent_id === this.rootId ? this.rootId : p.parent_id);
+    this.focusTo(id, c);
   }
 
-  imlecNerede(id) {
-    const m = this.kap.querySelector(`.metin[data-id="${CSS.escape(id)}"]`);
-    return (m && imlecAl(m)) ?? 0;
+  caretWhere(id) {
+    const m = this.shell.querySelector(`.text[data-id="${CSS.escape(id)}"]`);
+    return (m && getCaret(m)) ?? 0;
   }
 
-  yukariAsagiTasi(id, yon) {
+  moveUpDown(id, dirValue) {
     const b = B[id];
-    const kardesler = canli(B[b.parent_id]?.content);
-    const i = kardesler.indexOf(id);
-    const j = i + yon;
-    if (j < 0 || j >= kardesler.length) return;
-    const c = this.imlecNerede(id);
-    tx(tasimaOps(id, b.parent_id, 'block', yon < 0 ? { before: kardesler[j] } : { after: kardesler[j] }));
-    this.ebeveynYenile(b.parent_id);
-    this.odakla(id, c);
+    const siblings = live(B[b.parent_id]?.content);
+    const i = siblings.indexOf(id);
+    const j = i + dirValue;
+    if (j < 0 || j >= siblings.length) return;
+    const c = this.caretWhere(id);
+    tx(moveOps(id, b.parent_id, 'block', dirValue < 0 ? { before: siblings[j] } : { after: siblings[j] }));
+    this.refreshParent(b.parent_id);
+    this.focusTo(id, c);
   }
 
-  icineEkle(id) {
-    const r = blokOlusturOps(id, { konum: { basa: true } });
+  insideAdd(id) {
+    const r = createBlockOps(id, { placeInfo: { basa: true } });
     tx(r.ops);
-    this.blokYenile(id);
-    this.odakla(r.id, 0);
+    this.refreshBlock(id);
+    this.focusTo(r.id, 0);
   }
 
-  sonaTikla() {
-    if (this.kilitli) return;
-    const kok = this.kok;
-    const son = canli(kok.content).at(-1);
-    if (son && B[son].type === 'text' && !rtUzunluk(B[son].properties?.title)) { this.odakla(son, 0); return; }
-    const r = blokOlusturOps(kok.id);
+  clickLast() {
+    if (this.locked) return;
+    const rootNode = this.root;
+    const lastItem = live(rootNode.content).at(-1);
+    if (lastItem && B[lastItem].type === 'text' && !rtLength(B[lastItem].properties?.title)) { this.focusTo(lastItem, 0); return; }
+    const r = createBlockOps(rootNode.id);
     tx(r.ops);
-    this.ebeveynYenile(kok.id);
-    this.odakla(r.id, 0);
+    this.refreshParent(rootNode.id);
+    this.focusTo(r.id, 0);
   }
 
-  todoDegistir(id) {
+  todoChange(id) {
     const b = B[id];
     b.format = { ...b.format, checked: !b.format?.checked };
     tx([op.set('block', id, ['format', 'checked'], b.format.checked)]);
-    const el = this.kap.querySelector(`.blok[data-id="${CSS.escape(id)}"]`);
-    if (el) { el.classList.toggle('isaretli', b.format.checked); const k = el.querySelector(':scope > .blok-ic .todo-kutu'); if (k) k.checked = b.format.checked; }
+    const el = this.shell.querySelector(`.block[data-id="${CSS.escape(id)}"]`);
+    if (el) { el.classList.toggle('marked', b.format.checked); const k = el.querySelector(':scope > .block-inner .todo-box'); if (k) k.checked = b.format.checked; }
   }
 
-  // senkron blok (transclusion_container / transclusion_reference)
-  senkronBaslik(b, kaynak) {
-    const orijinal = b.type === 'transclusion_container';
-    const bilgi = h('span', { class: 'senkron-bilgi', text: orijinal ? '⟳ Senkron blok' : '⟳ Senkron kopya' });
-    if (kaynak) istek('/senkron/' + kaynak).then(r => {
-      bilgi.textContent = orijinal ? `⟳ Senkron blok · ${r.kullanim.length + 1} sayfada` : `⟳ Orijinali: ${r.kaynak_baslik || 'Adsız'}`;
-      bilgi.dataset.kaynakSayfa = r.kaynak_sayfa || '';
+  // synced block (transclusion_container / transclusion_reference)
+  syncTitle(b, source) {
+    const original = b.type === 'transclusion_container';
+    const info = h('span', { class: 'synced-info', text: original ? '⟳ Synced block' : '⟳ Synced copy' });
+    if (source) request('/sync/' + source).then(r => {
+      info.textContent = original ? `⟳ Synced block · ${r.usage.length + 1} pages` : `⟳ Original: ${r.source_title || 'Untitled'}`;
+      info.dataset.sourcePage = r.source_page || '';
     }).catch(() => {});
-    return h('div', { class: 'senkron-baslik', contenteditable: 'false' }, bilgi,
-      !orijinal ? h('button', { class: 'kucuk-dugme', text: 'Orijinali aç ↗', onclick: () => bilgi.dataset.kaynakSayfa && yay('git', bilgi.dataset.kaynakSayfa) }) : null,
-      !this.kilitli && orijinal ? h('button', { class: 'kucuk-dugme', text: 'Başka sayfaya ekle', onclick: e => this.senkronEkle(b.id, e.currentTarget) }) : null,
-      !this.kilitli ? h('button', { class: 'kucuk-dugme', text: 'Senkronu kaldır', onclick: () => this.senkronuKaldir(b.id) }) : null);
+    return h('div', { class: 'synced-title', contenteditable: 'false' }, info,
+      !original ? h('button', { class: 'small-button', text: 'Open original ↗', onclick: () => info.dataset.sourcePage && emit('go', info.dataset.sourcePage) }) : null,
+      !this.locked && original ? h('button', { class: 'small-button', text: 'Add to another page', onclick: e => this.syncAdd(b.id, e.currentTarget) }) : null,
+      !this.locked ? h('button', { class: 'small-button', text: 'Remove sync', onclick: () => this.syncRemove(b.id) }) : null);
   }
 
-  async senkronEkle(kaynak, hedef) {
-    const liste = await sayfaAdlariniYukle();
-    menu(hedef, liste.filter(s => !s.koleksiyon && s.id !== this.kokId).map(s => ({ ad: s.baslik, ikon: s.ikon || '📄', tik: async () => {
-      if (!B[s.id]?.content) await sayfaYukle(s.id);
-      const r = blokOlusturOps(s.id, { tip: 'transclusion_reference', format: { transclusion_reference_pointer: { id: kaynak, table: 'block', spaceId: durum.spaceId } } });
+  async syncAdd(source, target) {
+    const list = await loadPageNames();
+    menu(target, list.filter(s => !s.collection && s.id !== this.rootId).map(s => ({ name: s.title, icon: s.icon || '📄', click: async () => {
+      if (!B[s.id]?.content) await loadPage(s.id);
+      const r = createBlockOps(s.id, { type: 'transclusion_reference', format: { transclusion_reference_pointer: { id: source, table: 'block', spaceId: appState.spaceId } } });
       await tx(r.ops);
-      bildir(`Senkron kopya "${s.baslik}" sayfasının sonuna eklendi`);
-      this.blokYenile(kaynak);
-    } })), { filtre: true, genislik: 300 });
+      notify(`Synced copy added to the end of "${s.title}"`);
+      this.refreshBlock(source);
+    } })), { filter: true, width: 300 });
   }
 
-  async senkronuKaldir(id) {
+  async syncRemove(id) {
     const b = B[id];
     const ops = [];
-    let onceki = id;
+    let previous = id;
     if (b.type === 'transclusion_container') {
-      if (!(await onayla('Senkron kaldırılsın mı? İçerik bu sayfada normal bloklar olarak kalır, diğer sayfalardaki kopyalar boş kalır.', { evet: 'Kaldır' }))) return;
-      for (const cid of canli(b.content)) { ops.push(...tasimaOps(cid, b.parent_id, 'block', { after: onceki })); onceki = cid; }
+      if (!(await confirmBtn('Remove the synced block? The content stays here as normal blocks; copies on other pages become empty.', { yes: 'Remove' }))) return;
+      for (const cid of live(b.content)) { ops.push(...moveOps(cid, b.parent_id, 'block', { after: previous })); previous = cid; }
     } else {
-      const kaynak = b.format?.transclusion_reference_pointer?.id;
-      if (kaynak && B[kaynak]) for (const cid of canli(B[kaynak].content)) {
-        const k = await kopyalaOps(cid, b.parent_id, 'block', { after: onceki });
-        ops.push(...k.ops); onceki = k.id;
+      const source = b.format?.transclusion_reference_pointer?.id;
+      if (source && B[source]) for (const cid of live(B[source].content)) {
+        const k = await copyOps(cid, b.parent_id, 'block', { after: previous });
+        ops.push(...k.ops); previous = k.id;
       }
     }
-    ops.push(...blokSilOps(id));
+    ops.push(...deleteBlockOps(id));
     await tx(ops);
-    this.ebeveynYenile(b.parent_id);
+    this.refreshParent(b.parent_id);
   }
 
-  // sekmeler blogu
-  sekmeCiz(b) {
-    const paneller = canli(b.content).filter(p => B[p]?.type === 'tab_panel');
-    let aktif = localStorage.getItem('sekme:' + b.id);
-    if (!paneller.includes(aktif)) aktif = paneller[0];
-    const ust = h('div', { class: 'sekme-ust', contenteditable: 'false' },
-      ...paneller.map(pid => h('button', {
-        class: 'sekme-dugme' + (pid === aktif ? ' aktif' : ''), text: baslikMetni(B[pid]) || 'Adsız sekme', title: 'Çift tıkla: yeniden adlandır · Sağ tık: menü',
-        onclick: () => { localStorage.setItem('sekme:' + b.id, pid); this.blokYenile(b.id); },
-        ondblclick: () => !this.kilitli && this.sekmeAdlandir(pid),
-        oncontextmenu: e => { e.preventDefault(); if (!this.kilitli) this.sekmeMenusu(b.id, pid, e.currentTarget); },
+  // tabs block
+  tabDraw(b) {
+    const panels = live(b.content).filter(p => B[p]?.type === 'tab_panel');
+    let active = localStorage.getItem('tab:' + b.id);
+    if (!panels.includes(active)) active = panels[0];
+    const headerBar = h('div', { class: 'tab-top', contenteditable: 'false' },
+      ...panels.map(pid => h('button', {
+        class: 'tab-button' + (pid === active ? ' active' : ''), text: titleText(B[pid]) || 'Untitled tab', title: 'Double-click: rename · Right-click: menu',
+        onclick: () => { localStorage.setItem('tab:' + b.id, pid); this.refreshBlock(b.id); },
+        ondblclick: () => !this.locked && this.tabRename(pid),
+        oncontextmenu: e => { e.preventDefault(); if (!this.locked) this.tabMenu(b.id, pid, e.currentTarget); },
       })),
-      !this.kilitli ? h('button', { class: 'sekme-dugme ekle', text: '+', title: 'Sekme ekle', onclick: () => this.sekmeEkle(b.id) }) : null);
-    const govde = h('div', { class: 'cocuklar sekme-govde', dataset: { ebeveyn: aktif || '' } });
-    if (aktif) {
-      this.cocuklariDoldur(govde, aktif, 0);
-      if (!canli(B[aktif].content).length && !this.kilitli) govde.append(h('div', { class: 'toggle-bos', text: 'Boş sekme. Yazmak için tıklayın.', onclick: () => this.icineEkle(aktif) }));
+      !this.locked ? h('button', { class: 'tab-button add', text: '+', title: 'Add tab', onclick: () => this.tabAdd(b.id) }) : null);
+    const pageBody = h('div', { class: 'children tab-body', dataset: { parent: active || '' } });
+    if (active) {
+      this.fillChildren(pageBody, active, 0);
+      if (!live(B[active].content).length && !this.locked) pageBody.append(h('div', { class: 'toggle-empty', text: 'Empty tab. Click to write.', onclick: () => this.insideAdd(active) }));
     }
-    return h('div', { class: 'sekmeler-kap' }, ust, govde);
+    return h('div', { class: 'tabs-holder' }, headerBar, pageBody);
   }
 
-  async sekmeEkle(tabId) {
-    const n = canli(B[tabId].content).length + 1;
-    const pn = blokOlusturOps(tabId, { tip: 'tab_panel', rt: [['Sekme ' + n]] });
-    const t = blokOlusturOps(pn.id, {});
+  async tabAdd(tabId) {
+    const n = live(B[tabId].content).length + 1;
+    const pn = createBlockOps(tabId, { type: 'tab_panel', rt: [['Tab ' + n]] });
+    const t = createBlockOps(pn.id, {});
     await tx([...pn.ops, ...t.ops]);
-    localStorage.setItem('sekme:' + tabId, pn.id);
-    this.blokYenile(tabId);
-    this.odakla(t.id, 0);
+    localStorage.setItem('tab:' + tabId, pn.id);
+    this.refreshBlock(tabId);
+    this.focusTo(t.id, 0);
   }
 
-  async sekmeAdlandir(pid) {
-    const ad = await sor('Sekme adı', baslikMetni(B[pid]) || '');
-    if (ad === null) return;
-    B[pid].properties = { ...B[pid].properties, title: [[ad.trim() || 'Adsız sekme']] };
+  async tabRename(pid) {
+    const label = await ask('Tab name', titleText(B[pid]) || '');
+    if (label === null) return;
+    B[pid].properties = { ...B[pid].properties, title: [[label.trim() || 'Untitled tab']] };
     await tx([op.set('block', pid, ['properties', 'title'], B[pid].properties.title)]);
-    this.blokYenile(B[pid].parent_id);
+    this.refreshBlock(B[pid].parent_id);
   }
 
-  sekmeMenusu(tabId, pid, hedef) {
-    menu(hedef, [
-      { ad: 'Yeniden adlandır', ikon: '✎', tik: () => this.sekmeAdlandir(pid) },
-      { ad: 'Sola taşı', ikon: '←', tik: async () => { const l = canli(B[tabId].content); const i = l.indexOf(pid); if (i > 0) { await tx(tasimaOps(pid, tabId, 'block', { before: l[i - 1] })); this.blokYenile(tabId); } } },
-      { ad: 'Sekmeyi sil', ikon: '🗑', tehlike: true, pasif: canli(B[tabId].content).length < 2, tik: async () => { if (canli(B[tabId].content).length < 2) return; await tx(blokSilOps(pid)); this.blokYenile(tabId); } },
+  tabMenu(tabId, pid, target) {
+    menu(target, [
+      { name: 'Rename', icon: '✎', click: () => this.tabRename(pid) },
+      { name: 'Sola move', icon: '←', click: async () => { const l = live(B[tabId].content); const i = l.indexOf(pid); if (i > 0) { await tx(moveOps(pid, tabId, 'block', { before: l[i - 1] })); this.refreshBlock(tabId); } } },
+      { name: 'Delete tab', icon: '🗑', danger: true, inactive: live(B[tabId].content).length < 2, click: async () => { if (live(B[tabId].content).length < 2) return; await tx(deleteBlockOps(pid)); this.refreshBlock(tabId); } },
     ]);
   }
 
-  // buton blogu ve eylemleri
-  butonCiz(b) {
+  // button block and actions
+  buttonDrawFn(b) {
     const a = b.format?.button || {};
-    return h('div', { class: 'buton-kap', contenteditable: 'false' },
-      h('button', { class: 'buton-blok', onclick: () => this.butonCalistir(b.id) }, h('span', { text: a.ikon || '⏺' }), h('span', { text: a.ad || 'Buton' })),
-      !this.kilitli ? h('button', { class: 'kucuk-dugme buton-ayar', text: '⚙', title: 'Butonu düzenle', onclick: () => this.butonAyarla(b.id) }) : null,
-      a.eylemler?.length ? null : h('span', { class: 'soluk kucuk-yazi', text: 'Eylem tanımlı değil' }));
+    return h('div', { class: 'button-holder', contenteditable: 'false' },
+      h('button', { class: 'button-block', onclick: () => this.buttonRun(b.id) }, h('span', { text: a.icon || '⏺' }), h('span', { text: a.name || 'Button' })),
+      !this.locked ? h('button', { class: 'small-button button-setting', text: '⚙', title: 'Butonu edit', onclick: () => this.buttonSetFn(b.id) }) : null,
+      a.actions?.length ? null : h('span', { class: 'muted small-text', text: 'No actions defined' }));
   }
 
-  async butonCalistir(id) {
+  async buttonRun(id) {
     const a = B[id].format?.button || {};
-    const eylemler = a.eylemler || [];
-    if (!eylemler.length) { if (!this.kilitli) this.butonAyarla(id); return; }
-    if (a.onay && !(await onayla(a.onay_metni || `"${a.ad}" çalıştırılsın mı?`, { evet: 'Çalıştır' }))) return;
-    const simdiT = new Date();
-    const degisken = m => String(m || '').replaceAll('{{bugun}}', tarihAnahtari(Date.now())).replaceAll('{{saat}}', simdiT.toTimeString().slice(0, 5))
-      .replaceAll('{{tarih}}', simdiT.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }));
-    for (const e of eylemler) {
+    const actionList = a.actions || [];
+    if (!actionList.length) { if (!this.locked) this.buttonSetFn(id); return; }
+    if (a.confirm && !(await confirmBtn(a.confirm_text || `Run "${a.name}"?`, { yes: 'Run' }))) return;
+    const nowTime = new Date();
+    const variable = m => String(m || '').replaceAll('{{today}}', dateKey(Date.now())).replaceAll('{{time}}', nowTime.toTimeString().slice(0, 5))
+      .replaceAll('{{date}}', nowTime.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' }));
+    for (const e of actionList) {
       try {
-        if (e.tip === 'ekle') {
-          const liste = mdBloklar(degisken(e.metin));
-          if (!liste.length) continue;
-          const sonda = e.konum === 'sayfa_sonu';
-          const ebeveyn = sonda ? this.kokId : B[id].parent_id;
-          const r = bloklarEkleOps(ebeveyn, sonda ? {} : e.konum === 'ust' ? { before: id } : { after: id }, liste);
+        if (e.type === 'add') {
+          const list = mdBlocks(variable(e.text));
+          if (!list.length) continue;
+          const atEnd = e.placeInfo === 'page_end';
+          const parent = atEnd ? this.rootId : B[id].parent_id;
+          const r = blocksAddOps(parent, atEnd ? {} : e.placeInfo === 'ust' ? { before: id } : { after: id }, list);
           await tx(r.ops);
-          this.ebeveynYenile(ebeveyn);
-        } else if (e.tip === 'satir' && e.kid) {
-          const kols = await istek('/koleksiyonlar');
-          const kol = kols.find(c => c.id === e.kid);
-          if (!kol) { bildir('Butonun veritabanı bulunamadı', 'hata'); continue; }
-          const rid = yeniId();
-          await tx([op.set('block', rid, [], { type: 'page', properties: { title: [[degisken(e.baslik) || 'Yeni kayıt']] }, parent_id: kol.parent_id, parent_table: 'block', collection_id: kol.id })]);
-          this.dbler.forEach(v => v.blok?.collection_id === kol.id && v.yenile());
-          bildir(`"${kol.name}" veritabanına kayıt eklendi`);
-          if (e.ac) yay('satir-ac', rid);
-        } else if (e.tip === 'ac' && e.hedef) {
-          if (/^https?:\/\//.test(e.hedef)) window.open(e.hedef, '_blank', 'noopener'); else yay('git', e.hedef);
-        } else if (e.tip === 'bildir') {
-          bildir(degisken(e.metin) || 'Tamam');
+          this.refreshParent(parent);
+        } else if (e.type === 'row' && e.newCollectionKey) {
+          const cols = await request('/collections');
+          const columnRef = cols.find(c => c.id === e.newCollectionKey);
+          if (!columnRef) { notify('Butonun database not found', 'error'); continue; }
+          const rid = newId();
+          await tx([op.set('block', rid, [], { type: 'page', properties: { title: [[variable(e.title) || 'New record']] }, parent_id: columnRef.parent_id, parent_table: 'block', collection_id: columnRef.id })]);
+          this.databases.forEach(v => v.block?.collection_id === columnRef.id && v.refresh());
+          notify(`"${columnRef.name}" to database record added`);
+          if (e.ac) emit('open-row', rid);
+        } else if (e.type === 'open' && e.target) {
+          if (/^https?:\/\//.test(e.target)) window.open(e.target, '_blank', 'noopener'); else emit('go', e.target);
+        } else if (e.type === 'notify') {
+          notify(variable(e.text) || 'OK');
         }
-      } catch (err) { bildir(err.message, 'hata'); }
+      } catch (err) { notify(err.message, 'error'); }
     }
   }
 
-  async butonAyarla(id) {
-    const a = klon(B[id].format?.button) || { ad: 'Buton', ikon: '⏺', eylemler: [] };
-    a.eylemler ||= [];
-    const [sayfalar, kols] = await Promise.all([sayfaAdlariniYukle(), istek('/koleksiyonlar')]);
-    const ad = h('input', { class: 'giris', value: a.ad || '' });
-    const ikon = h('button', { class: 'dugme', text: a.ikon || '⏺', onclick: async e => { const em = await emojiSec(e.currentTarget, { kaldirilabilir: false }); if (em) { a.ikon = em; ikon.textContent = em; } } });
-    const onay = h('input', { type: 'checkbox', checked: !!a.onay });
-    const liste = h('div', { class: 'buton-eylemler' });
-    const TIPLER = [['ekle', 'Blok ekle'], ['satir', 'Veritabanına kayıt ekle'], ['ac', 'Sayfa / bağlantı aç'], ['bildir', 'Bildirim göster']];
-    const ciz = () => {
-      liste.innerHTML = '';
-      a.eylemler.forEach((e, i) => {
-        const secim = h('select', { class: 'giris kucuk' }, ...TIPLER.map(([v, t]) => h('option', { value: v, text: t, selected: v === e.tip })));
-        secim.addEventListener('change', () => { a.eylemler[i] = { tip: secim.value }; ciz(); });
-        const alanlar = [];
-        if (e.tip === 'ekle') {
-          const ta = h('textarea', { class: 'giris kod-giris', rows: 3, placeholder: '- [ ] {{bugun}} günlük görev\n## Başlık (markdown)' }); ta.value = e.metin || '';
-          ta.addEventListener('input', () => { e.metin = ta.value; });
-          const k = h('select', { class: 'giris kucuk' }, ...[['alt', 'Butonun altına'], ['ust', 'Butonun üstüne'], ['sayfa_sonu', 'Sayfanın sonuna']].map(([v, t]) => h('option', { value: v, text: t, selected: (e.konum || 'alt') === v })));
-          k.addEventListener('change', () => { e.konum = k.value; });
-          alanlar.push(ta, k);
-        } else if (e.tip === 'satir') {
-          const k = h('select', { class: 'giris kucuk' }, h('option', { value: '', text: 'Veritabanı seçin' }), ...kols.map(c => h('option', { value: c.id, text: (c.icon || '🗃') + ' ' + c.name, selected: c.id === e.kid })));
-          k.addEventListener('change', () => { e.kid = k.value; });
-          const bas = h('input', { class: 'giris kucuk', placeholder: 'Başlık, ör. Toplantı {{tarih}}', value: e.baslik || '' });
-          bas.addEventListener('input', () => { e.baslik = bas.value; });
-          const ac = h('label', { class: 'kucuk-yazi' }, h('input', { type: 'checkbox', checked: !!e.ac, onchange: ev => { e.ac = ev.target.checked; } }), ' eklenen kaydı aç');
-          alanlar.push(k, bas, ac);
-        } else if (e.tip === 'ac') {
-          const k = h('select', { class: 'giris kucuk' }, h('option', { value: '', text: 'Sayfa seçin' }), ...sayfalar.map(sf => h('option', { value: sf.id, text: (sf.ikon || '📄') + ' ' + sf.baslik, selected: sf.id === e.hedef })));
-          const url = h('input', { class: 'giris kucuk', placeholder: 'ya da https://...', value: /^https?:/.test(e.hedef || '') ? e.hedef : '' });
-          k.addEventListener('change', () => { e.hedef = k.value; url.value = ''; });
-          url.addEventListener('input', () => { e.hedef = url.value.trim(); });
-          alanlar.push(k, url);
-        } else if (e.tip === 'bildir') {
-          const m = h('input', { class: 'giris kucuk', placeholder: 'Mesaj, or. Kaydedildi {{saat}}', value: e.metin || '' });
-          m.addEventListener('input', () => { e.metin = m.value; });
-          alanlar.push(m);
+  async buttonSetFn(id) {
+    const a = clone(B[id].format?.button) || { name: 'Button', icon: '⏺', actions: [] };
+    a.actions ||= [];
+    const [pages, cols] = await Promise.all([loadPageNames(), request('/collections')]);
+    const label = h('input', { class: 'input', value: a.name || '' });
+    const icon = h('button', { class: 'button', text: a.icon || '⏺', onclick: async e => { const em = await pickEmoji(e.currentTarget, { kaldirilabilir: false }); if (em) { a.icon = em; icon.textContent = em; } } });
+    const confirm = h('input', { type: 'checkbox', checked: !!a.confirm });
+    const list = h('div', { class: 'button-actions' });
+    const TYPES = [['add', 'Add block'], ['row', 'Add record to database'], ['open', 'Open page / link'], ['notify', 'Show notification']];
+    const draw = () => {
+      list.innerHTML = '';
+      a.actions.forEach((e, i) => {
+        const selection = h('select', { class: 'input small' }, ...TYPES.map(([v, t]) => h('option', { value: v, text: t, selected: v === e.type })));
+        selection.addEventListener('change', () => { a.actions[i] = { type: selection.value }; draw(); });
+        const fields = [];
+        if (e.type === 'add') {
+          const ta = h('textarea', { class: 'input code-input', rows: 3, placeholder: '- [ ] {{today}} daily task\n## Heading (markdown)' }); ta.value = e.text || '';
+          ta.addEventListener('input', () => { e.text = ta.value; });
+          const k = h('select', { class: 'input small' }, ...[['alt', 'Below the button'], ['top', 'Above the button'], ['page_end', 'End of page']].map(([v, t]) => h('option', { value: v, text: t, selected: (e.placeInfo || 'alt') === v })));
+          k.addEventListener('change', () => { e.placeInfo = k.value; });
+          fields.push(ta, k);
+        } else if (e.type === 'row') {
+          const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Database select' }), ...cols.map(c => h('option', { value: c.id, text: (c.icon || '🗃') + ' ' + c.name, selected: c.id === e.newCollectionKey })));
+          k.addEventListener('change', () => { e.newCollectionKey = k.value; });
+          const rangeStart = h('input', { class: 'input small', placeholder: 'Title, e.g. Meeting {{date}}', value: e.title || '' });
+          rangeStart.addEventListener('input', () => { e.title = rangeStart.value; });
+          const openIt = h('label', { class: 'small-text' }, h('input', { type: 'checkbox', checked: !!e.ac, onchange: parentPageId => { e.ac = parentPageId.target.checked; } }), ' Open added record');
+          fields.push(k, rangeStart, openIt);
+        } else if (e.type === 'open') {
+          const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Page select' }), ...pages.map(sf => h('option', { value: sf.id, text: (sf.icon || '📄') + ' ' + sf.title, selected: sf.id === e.target })));
+          const url = h('input', { class: 'input small', placeholder: 'ya da https://...', value: /^https?:/.test(e.target || '') ? e.target : '' });
+          k.addEventListener('change', () => { e.target = k.value; url.value = ''; });
+          url.addEventListener('input', () => { e.target = url.value.trim(); });
+          fields.push(k, url);
+        } else if (e.type === 'notify') {
+          const m = h('input', { class: 'input small', placeholder: 'Message, e.g. Saved {{time}}', value: e.text || '' });
+          m.addEventListener('input', () => { e.text = m.value; });
+          fields.push(m);
         }
-        liste.append(h('div', { class: 'buton-eylem' }, h('div', { class: 'satir' }, h('b', { text: (i + 1) + '.' }), secim,
-          h('button', { class: 'kucuk-dugme', text: '🗑', onclick: () => { a.eylemler.splice(i, 1); ciz(); } })), ...alanlar));
+        list.append(h('div', { class: 'button-action' }, h('div', { class: 'row' }, h('b', { text: (i + 1) + '.' }), selection,
+          h('button', { class: 'small-button', text: '🗑', onclick: () => { a.actions.splice(i, 1); draw(); } })), ...fields));
       });
     };
-    ciz();
-    const kaydet = () => { a.ad = ad.value.trim() || 'Buton'; a.onay = onay.checked; md.kapat(); this.formatYaz('button', a, id); };
-    const md = modal(h('div', { class: 'soru buton-ayar-kap' },
-      h('h3', { text: 'Buton' }),
-      h('div', { class: 'satir' }, ikon, ad),
-      h('div', { class: 'menu-baslik', text: 'Eylemler (sırayla çalışır)' }), liste,
-      h('button', { class: 'dugme kucuk', text: '+ Eylem ekle', onclick: () => { a.eylemler.push({ tip: 'ekle', konum: 'alt' }); ciz(); } }),
-      h('label', { class: 'kucuk-yazi satir' }, onay, 'Çalıştırmadan önce onay sor'),
-      h('p', { class: 'soluk kucuk-yazi', text: 'Değişkenler: {{bugun}} {{tarih}} {{saat}}' }),
-      h('div', { class: 'soru-dugmeler' }, h('button', { class: 'dugme', text: 'Vazgeç', onclick: () => md.kapat() }), h('button', { class: 'dugme mavi', text: 'Kaydet', onclick: kaydet }))),
-    { genislik: 520 });
-    ad.focus();
+    draw();
+    const save = () => { a.name = label.value.trim() || 'Button'; a.confirm = confirm.checked; md.close(); this.formatWrite('button', a, id); };
+    const md = modal(h('div', { class: 'question button-setting-holder' },
+      h('h3', { text: 'Button' }),
+      h('div', { class: 'row' }, icon, label),
+      h('div', { class: 'menu-title', text: 'Eylemler (in order works)' }), list,
+      h('button', { class: 'button small', text: '+ Add action', onclick: () => { a.actions.push({ type: 'add', placeInfo: 'alt' }); draw(); } }),
+      h('label', { class: 'small-text row' }, confirm, 'Ask for confirmation before running'),
+      h('p', { class: 'muted small-text', text: 'Variables: {{today}} {{date}} {{time}}' }),
+      h('div', { class: 'question-buttons' }, h('button', { class: 'button', text: 'Cancel', onclick: () => md.close() }), h('button', { class: 'button blue', text: 'Save', onclick: save }))),
+    { width: 520 });
+    label.focus();
   }
 
-  // bagli veritabani icin koleksiyon secimi
-  async sayfaSec(hedef) {
-    const liste = (await sayfaAdlariniYukle()).filter(s => s.id !== this.kokId);
-    if (!liste.length) { bildir('Bağlanacak başka sayfa yok'); return null; }
-    return new Promise(coz => {
-      menu(hedef, liste.map(s => ({ ad: s.baslik, ikon: s.ikon || '📄', tik: () => coz(s.id) })),
-        { filtre: true, genislik: 300, kapaninca: () => setTimeout(() => coz(null), 0) });
+  // collection choice for the linked database
+  async pageSelect(target) {
+    const list = (await loadPageNames()).filter(s => s.id !== this.rootId);
+    if (!list.length) { notify('No other page to link to'); return null; }
+    return new Promise(resolveOne => {
+      menu(target, list.map(s => ({ name: s.title, icon: s.icon || '📄', click: () => resolveOne(s.id) })),
+        { filter: true, width: 300, on_close: () => setTimeout(() => resolveOne(null), 0) });
     });
   }
 
-  async koleksiyonSec(hedef) {
-    const kols = await istek('/koleksiyonlar');
-    if (!kols.length) { bildir('Henüz veritabanı yok'); return null; }
-    return new Promise(coz => {
-      menu(hedef, kols.map(c => ({ ad: c.name, ikon: c.icon || '🗃', aciklama: Object.keys(c.schema || {}).length + ' özellik', tik: () => coz(c.id) })),
-        { filtre: true, genislik: 300, kapaninca: () => setTimeout(() => coz(null), 0) });
+  async collectionSelect(target) {
+    const cols = await request('/collections');
+    if (!cols.length) { notify('No database yet'); return null; }
+    return new Promise(resolveOne => {
+      menu(target, cols.map(c => ({ name: c.name, icon: c.icon || '🗃', description: Object.keys(c.schema || {}).length + ' property', click: () => resolveOne(c.id) })),
+        { filter: true, width: 300, on_close: () => setTimeout(() => resolveOne(null), 0) });
     });
   }
 
-  toggleDegistir(id) {
-    localStorage.setItem('toggle:' + id, toggleAcik(id) ? '0' : '1');
-    this.blokYenile(id);
+  toggleChange(id) {
+    localStorage.setItem('toggle:' + id, toggleOpen(id) ? '0' : '1');
+    this.refreshBlock(id);
   }
 
-  // satir ici bicim
-  bicimUygula(m, isaret) {
-    const s = secimAraligi(m);
-    if (!s || s.bos) return;
+  // inline formatting in a row
+  formatApply(m, marker) {
+    const s = selectionRange(m);
+    if (!s || s.emptyFlag) return;
     const id = m.dataset.id;
     const b = B[id];
-    const yeni = rtBicim(b.properties.title, s.a, s.b, isaret);
-    b.properties.title = yeni;
-    metinYaz(m, yeni);
-    imlecKoy(m, s.a, s.b);
-    this.metinKaydet(id, yeni);
+    const newItem = rtFormat(b.properties.title, s.a, s.b, marker);
+    b.properties.title = newItem;
+    textWrite(m, newItem);
+    setCaret(m, s.a, s.b);
+    this.textSave(id, newItem);
   }
 
-  async baglantiEkle(m) {
-    const s = secimAraligi(m);
-    if (!s || s.bos) return;
+  async linkAdd(m) {
+    const s = selectionRange(m);
+    if (!s || s.emptyFlag) return;
     const id = m.dataset.id;
     const b = B[id];
-    const mevcut = (rtDilim(b.properties.title, s.a, s.b)[0]?.[1] || []).find(x => x[0] === 'a');
-    const url = await sor('Bağlantı', mevcut ? mevcut[1] : 'https://', { aciklama: 'Boş bırakırsanız bağlantı kaldırılır.' });
+    const existing = (rtSlice(b.properties.title, s.a, s.b)[0]?.[1] || []).find(x => x[0] === 'a');
+    const url = await ask('Link', existing ? existing[1] : 'https://', { description: 'Leave empty to remove the link.' });
     if (url === null) return;
-    const yeni = url.trim() ? rtBicim(b.properties.title, s.a, s.b, ['a', url.trim()], true) : rtBicim(b.properties.title, s.a, s.b, ['a'], false);
-    b.properties.title = yeni;
-    metinYaz(m, yeni);
-    this.metinKaydet(id, yeni);
+    const newItem = url.trim() ? rtFormat(b.properties.title, s.a, s.b, ['a', url.trim()], true) : rtFormat(b.properties.title, s.a, s.b, ['a'], false);
+    b.properties.title = newItem;
+    textWrite(m, newItem);
+    this.textSave(id, newItem);
   }
 
-  secimDegisti() {
-    if (this._secimZaman) return;
-    this._secimZaman = requestAnimationFrame(() => {
-      this._secimZaman = null;
+  selectionChange() {
+    if (this.selectionTime) return;
+    this.selectionTime = requestAnimationFrame(() => {
+      this.selectionTime = null;
       const s = getSelection();
-      if (!s.rangeCount || s.isCollapsed) return this.aracKapat();
+      if (!s.rangeCount || s.isCollapsed) return this.toolClose();
       const r = s.getRangeAt(0);
-      const kap = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
-      const m = kap?.closest('.metin');
-      if (!m || !this.kap.contains(m) || m.classList.contains('kod') || m.dataset.baslik || m.classList.contains('hucre') || this.kilitli) return this.aracKapat();
-      this.aracAc(m, r.getBoundingClientRect());
+      const holder = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+      const m = holder?.closest('.text');
+      if (!m || !this.shell.contains(m) || m.classList.contains('code') || m.dataset.title || m.classList.contains('cell') || this.locked) return this.toolClose();
+      this.toolOpen(m, r.getBoundingClientRect());
     });
   }
 
-  aracAc(m, kutu) {
-    if (!this.arac) {
-      const d = (metin, baslik, f, sinif = '') => h('button', { class: 'arac-dugme ' + sinif, html: metin, title: baslik, onmousedown: e => { e.preventDefault(); f(e.currentTarget); } });
-      this.arac = h('div', { class: 'secim-araci' },
-        d('Dönüştür ▾', 'Blok tipini değiştir', el => this.blokMenusu(this.aracMetin.dataset.id, el, true)),
-        h('span', { class: 'arac-ayirici' }),
-        d('<b>B</b>', 'Kalın (Ctrl+B)', () => this.bicimUygula(this.aracMetin, ['b'])),
-        d('<i>i</i>', 'İtalik (Ctrl+I)', () => this.bicimUygula(this.aracMetin, ['i'])),
-        d('<u>U</u>', 'Altı çizili (Ctrl+U)', () => this.bicimUygula(this.aracMetin, ['_'])),
-        d('<s>S</s>', 'Üstü çizili (Ctrl+Shift+S)', () => this.bicimUygula(this.aracMetin, ['s'])),
-        d('&lt;/&gt;', 'Kod (Ctrl+E)', () => this.bicimUygula(this.aracMetin, ['c'])),
-        d('√x', 'Denklem', () => this.secimiDenklemYap(this.aracMetin)),
-        d('🔗', 'Bağlantı (Ctrl+K)', () => this.baglantiEkle(this.aracMetin)),
-        d('A ▾', 'Renk', el => this.renkMenusu(el, secimAraligi(this.aracMetin))),
-        h('span', { class: 'arac-ayirici' }),
-        d('💬', 'Yorum', () => this.secimYorumu(this.aracMetin)));
-      document.body.append(this.arac);
+  toolOpen(m, checkboxEl) {
+    if (!this.toolItem) {
+      const d = (text, title, f, class_name = '') => h('button', { class: 'tool-button ' + class_name, html: text, title: title, onmousedown: e => { e.preventDefault(); f(e.currentTarget); } });
+      this.toolItem = h('div', { class: 'selection-tool' },
+        d('Convert ▾', 'Change block type', el => this.blockMenusu(this.toolText.dataset.id, el, true)),
+        h('span', { class: 'tool-separator' }),
+        d('<b>B</b>', 'Bold (Ctrl+B)', () => this.formatApply(this.toolText, ['b'])),
+        d('<i>i</i>', 'Italic (Ctrl+I)', () => this.formatApply(this.toolText, ['i'])),
+        d('<u>U</u>', 'Underline (Ctrl+U)', () => this.formatApply(this.toolText, ['_'])),
+        d('<s>S</s>', 'Strikethrough (Ctrl+Shift+S)', () => this.formatApply(this.toolText, ['s'])),
+        d('&lt;/&gt;', 'Kod (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
+        d('√x', 'Denklem', () => this.makeSelectionEquation(this.toolText)),
+        d('🔗', 'Link (Ctrl+K)', () => this.linkAdd(this.toolText)),
+        d('A ▾', 'Color', el => this.colorMenusu(el, selectionRange(this.toolText))),
+        h('span', { class: 'tool-separator' }),
+        d('💬', 'Comment', () => this.selectionComment(this.toolText)));
+      document.body.append(this.toolItem);
     }
-    this.aracMetin = m;
-    this.arac.hidden = false;
-    const g = this.arac.offsetWidth;
-    this.arac.style.left = Math.max(8, Math.min(innerWidth - g - 8, kutu.left + kutu.width / 2 - g / 2)) + 'px';
-    this.arac.style.top = Math.max(8, kutu.top - 44) + 'px';
+    this.toolText = m;
+    this.toolItem.hidden = false;
+    const g = this.toolItem.offsetWidth;
+    this.toolItem.style.left = Math.max(8, Math.min(innerWidth - g - 8, checkboxEl.left + checkboxEl.width / 2 - g / 2)) + 'px';
+    this.toolItem.style.top = Math.max(8, checkboxEl.top - 44) + 'px';
   }
-  aracKapat() { if (this.arac) this.arac.hidden = true; }
+  toolClose() { if (this.toolItem) this.toolItem.hidden = true; }
 
-  renkMenusu(el, secim) {
-    const m = this.aracMetin;
-    const ogeler = [{ baslik: 'Metin rengi' },
-      ...RENKLER.map(([k, ad]) => ({ ad, ikonHtml: `<span class="renk-ornek renk-${k}">A</span>`, ikon: 'A', tik: () => this.bicimUygula2(m, ['h', k], secim) })),
-      { baslik: 'Arka plan' },
-      ...RENKLER.filter(([k]) => k !== 'default').map(([k, ad]) => ({ ad: ad + ' arka plan', ikonHtml: `<span class="renk-ornek renk-${k}_background">A</span>`, ikon: 'A', tik: () => this.bicimUygula2(m, ['h', k + '_background'], secim) }))];
-    menu(el, ogeler, { genislik: 220 });
+  colorMenusu(el, selection) {
+    const m = this.toolText;
+    const items = [{ title: 'Text rengi' },
+      ...COLORS.map(([k, label]) => ({ name: label, ikonHtml: `<span class="color-sample color-${k}">A</span>`, icon: 'A', click: () => this.formatUygula2(m, ['h', k], selection) })),
+      { title: 'Background' },
+      ...COLORS.filter(([k]) => k !== 'default').map(([k, label]) => ({ name: label + ' background', ikonHtml: `<span class="color-sample color-${k}_background">A</span>`, icon: 'A', click: () => this.formatUygula2(m, ['h', k + '_background'], selection) }))];
+    menu(el, items, { width: 220 });
   }
 
-  bicimUygula2(m, isaret, s) {
+  formatUygula2(m, marker, s) {
     if (!s) return;
     const b = B[m.dataset.id];
-    const yeni = isaret[1] === 'default' ? rtBicim(b.properties.title, s.a, s.b, ['h'], false) : rtBicim(b.properties.title, s.a, s.b, isaret, true);
-    b.properties.title = yeni;
-    metinYaz(m, yeni);
-    this.metinKaydet(b.id, yeni);
+    const newItem = marker[1] === 'default' ? rtFormat(b.properties.title, s.a, s.b, ['h'], false) : rtFormat(b.properties.title, s.a, s.b, marker, true);
+    b.properties.title = newItem;
+    textWrite(m, newItem);
+    this.textSave(b.id, newItem);
   }
 
-  secimiDenklemYap(m) {
-    const s = secimAraligi(m);
-    if (!s || s.bos) return;
+  makeSelectionEquation(m) {
+    const s = selectionRange(m);
+    if (!s || s.emptyFlag) return;
     const b = B[m.dataset.id];
-    const tex = rtMetin(rtDilim(b.properties.title, s.a, s.b));
-    const yeni = rtBirlestir(rtDilim(b.properties.title, 0, s.a), [['⁍', [['e', tex]]]], rtDilim(b.properties.title, s.b));
-    b.properties.title = yeni;
-    metinYaz(m, yeni);
-    this.metinKaydet(b.id, yeni);
+    const tex = rtText(rtSlice(b.properties.title, s.a, s.b));
+    const newItem = rtMerge(rtSlice(b.properties.title, 0, s.a), [['⁍', [['e', tex]]]], rtSlice(b.properties.title, s.b));
+    b.properties.title = newItem;
+    textWrite(m, newItem);
+    this.textSave(b.id, newItem);
   }
 
-  async secimYorumu(m) {
-    const s = secimAraligi(m);
-    if (!s || s.bos) return;
+  async selectionComment(m) {
+    const s = selectionRange(m);
+    if (!s || s.emptyFlag) return;
     const id = m.dataset.id;
     const b = B[id];
-    const baglam = rtMetin(rtDilim(b.properties.title, s.a, s.b));
-    const metin = await sor('Yorum ekle', '', { cokSatir: true, aciklama: `"${baglam.slice(0, 80)}" için. Ctrl+Enter ile gönderin.` });
-    if (!metin || !metin.trim()) return;
-    const did = yeniId(), cid = yeniId();
-    bekleyeniAl('t:' + id);
-    const yeni = rtBicim(b.properties.title, s.a, s.b, ['m', did], true);
-    b.properties.title = yeni;
+    const scope = rtText(rtSlice(b.properties.title, s.a, s.b));
+    const text = await ask('Add comment', '', { cokRow: true, description: `"${scope.slice(0, 80)}". Press Ctrl+Enter to send.` });
+    if (!text || !text.trim()) return;
+    const did = newId(), cid = newId();
+    takePending('t:' + id);
+    const newItem = rtFormat(b.properties.title, s.a, s.b, ['m', did], true);
+    b.properties.title = newItem;
     b.discussions = [...(b.discussions || []), did];
     await tx([
-      op.set('discussion', did, [], { parent_id: id, parent_table: 'block', context: baglam, comments: [cid] }),
-      op.set('comment', cid, [], { parent_id: did, parent_table: 'discussion', text: [[metin.trim()]] }),
-      op.set('block', id, ['properties', 'title'], yeni),
+      op.set('discussion', did, [], { parent_id: id, parent_table: 'block', context: scope, comments: [cid] }),
+      op.set('comment', cid, [], { parent_id: did, parent_table: 'discussion', text: [[text.trim()]] }),
+      op.set('block', id, ['properties', 'title'], newItem),
       op.listAfter('block', id, ['discussions'], did),
     ]);
-    this.blokYenile(id);
-    yay('yorumlar-ac', { blokId: id });
+    this.refreshBlock(id);
+    emit('open-comments', { blockId: id });
   }
 
-  // / ve @ menuleri
-  menuTakip(m, e) {
-    const c = imlecAl(m);
-    const metin = rtMetin(B[m.dataset.id].properties.title);
+  // / and @ menus
+  menuTrack(m, e) {
+    const c = getCaret(m);
+    const text = rtText(B[m.dataset.id].properties.title);
     if (e.inputType === 'insertText' && e.data === '/' && !this.slash) {
-      this.menuKapat();
-      this.slash = { id: m.dataset.id, bas: c - 1 };
-      this.acikMenu = menu(imlecKutusu(), this.komutOgeleri(), { genislik: 300, kapaninca: () => { this.slash = null; this.acikMenu = null; } });
+      this.menuClose();
+      this.slash = { id: m.dataset.id, begin: c - 1 };
+      this.openMenu = menu(caretBox(), this.commandItems(), { width: 300, on_close: () => { this.slash = null; this.openMenu = null; } });
       return;
     }
-    if (e.inputType === 'insertText' && (e.data === '@' || (e.data === '[' && metin[c - 2] === '[')) && !this.bahset) {
-      this.menuKapat();
-      this.bahset = { id: m.dataset.id, bas: c - (e.data === '@' ? 1 : 2) };
-      this.bahsetMenusuAc('');
+    if (e.inputType === 'insertText' && (e.data === '@' || (e.data === '[' && text[c - 2] === '[')) && !this.mentionMenu) {
+      this.menuClose();
+      this.mentionMenu = { id: m.dataset.id, begin: c - (e.data === '@' ? 1 : 2) };
+      this.mentionMenusuOpen('');
       return;
     }
-    const takip = this.slash || this.bahset;
-    if (!takip) return;
-    if (takip.id !== m.dataset.id || c <= takip.bas || !'/@['.includes(metin[takip.bas])) { this.menuKapat(); return; }
-    const sorgu = metin.slice(takip.bas + 1, c).replace(/^\[/, '');
-    if (sorgu.length > 24 || /\s{2}/.test(sorgu)) { this.menuKapat(); return; }
+    const follow = this.slash || this.mentionMenu;
+    if (!follow) return;
+    if (follow.id !== m.dataset.id || c <= follow.begin || !'/@['.includes(text[follow.begin])) { this.menuClose(); return; }
+    const query = text.slice(follow.begin + 1, c).replace(/^\[/, '');
+    if (query.length > 24 || /\s{2}/.test(query)) { this.menuClose(); return; }
     if (this.slash) {
-      this.acikMenu.filtrele(sorgu);
-      if (this.acikMenu.bosMu() && sorgu.length > 4) this.menuKapat();
-    } else this.bahsetMenusuAc(sorgu);
+      this.openMenu.filtrele(query);
+      if (this.openMenu.bosMu() && query.length > 4) this.menuClose();
+    } else this.mentionMenusuOpen(query);
   }
 
-  menuKapat() {
-    if (this.acikMenu) { const m = this.acikMenu; this.acikMenu = null; m.kapat(); }
+  menuClose() {
+    if (this.openMenu) { const m = this.openMenu; this.openMenu = null; m.close(); }
     this.slash = null;
-    this.bahset = null;
+    this.mentionMenu = null;
   }
 
-  // "/sorgu" ya da "@sorgu" metnini bloktan siler, kalan imlec konumunu dondurur.
-  tetikMetniniSil(takip) {
-    const m = this.kap.querySelector(`.metin[data-id="${CSS.escape(takip.id)}"]`);
-    const b = B[takip.id];
-    const c = m ? imlecAl(m) ?? takip.bas + 1 : takip.bas + 1;
-    const yeni = rtBirlestir(rtDilim(b.properties.title, 0, takip.bas), rtDilim(b.properties.title, Math.max(c, takip.bas + 1)));
-    b.properties.title = yeni;
-    if (m) metinYaz(m, yeni);
-    return { m, b, konum: takip.bas };
+  // Removes the "/query" or "@query" text from the block and returns the remaining cursor position.
+  triggerTextDelete(follow) {
+    const m = this.shell.querySelector(`.text[data-id="${CSS.escape(follow.id)}"]`);
+    const b = B[follow.id];
+    const c = m ? getCaret(m) ?? follow.begin + 1 : follow.begin + 1;
+    const newItem = rtMerge(rtSlice(b.properties.title, 0, follow.begin), rtSlice(b.properties.title, Math.max(c, follow.begin + 1)));
+    b.properties.title = newItem;
+    if (m) textWrite(m, newItem);
+    return { m, b, placeInfo: follow.begin };
   }
 
-  komutOgeleri() {
-    const takip = this.slash;
-    return KOMUTLAR.map(k => k.baslik ? k : { ...k, tik: () => this.komutCalistir(k, takip) });
+  commandItems() {
+    const follow = this.slash;
+    return COMMANDS.map(k => k.title ? k : { ...k, click: () => this.commandRun(k, follow) });
   }
 
-  async komutCalistir(k, takip) {
+  async commandRun(k, follow) {
     this.slash = null;
-    if (!takip) return;
-    const { m, b, konum } = this.tetikMetniniSil(takip);
-    const bos = !rtUzunluk(b.properties.title);
-    bekleyeniAl('t:' + b.id);
-    const metinOp = op.set('block', b.id, ['properties', 'title'], b.properties.title);
+    if (!follow) return;
+    const { m, b, placeInfo: position } = this.triggerTextDelete(follow);
+    const blank = !rtLength(b.properties.title);
+    takePending('t:' + b.id);
+    const textOp = op.set('block', b.id, ['properties', 'title'], b.properties.title);
 
-    if (k.renk) {
-      b.format = { ...b.format, block_color: k.renk === 'default' ? undefined : k.renk };
-      tx([metinOp, op.set('block', b.id, ['format', 'block_color'], k.renk === 'default' ? null : k.renk)]);
-      this.blokYenile(b.id);
-      this.odakla(b.id, konum);
+    if (k.color) {
+      b.format = { ...b.format, block_color: k.color === 'default' ? undefined : k.color };
+      tx([textOp, op.set('block', b.id, ['format', 'block_color'], k.color === 'default' ? null : k.color)]);
+      this.refreshBlock(b.id);
+      this.focusTo(b.id, position);
       return;
     }
-    if (k.islem === 'bahset') {
-      tx([metinOp]);
-      const yeni = rtBirlestir(rtDilim(b.properties.title, 0, konum), [['@']], rtDilim(b.properties.title, konum));
-      b.properties.title = yeni;
-      metinYaz(m, yeni);
-      imlecKoy(m, konum + 1);
-      this.bahset = { id: b.id, bas: konum };
+    if (k.operation === 'mention') {
+      tx([textOp]);
+      const newItem = rtMerge(rtSlice(b.properties.title, 0, position), [['@']], rtSlice(b.properties.title, position));
+      b.properties.title = newItem;
+      textWrite(m, newItem);
+      setCaret(m, position + 1);
+      this.mentionMenu = { id: b.id, begin: position };
       m.focus();
-      this.bahsetMenusuAc('');
+      this.mentionMenusuOpen('');
       return;
     }
-    if (k.islem === 'tarih' || k.islem === 'ieq' || k.islem === 'emoji') {
-      let parca = null;
-      if (k.islem === 'tarih') parca = ['‣', [['d', { type: 'date', start_date: tarihAnahtari(Date.now()) }]]];
-      if (k.islem === 'ieq') { const tex = await sor('Satır içi denklem (TeX)', 'E = mc^2'); if (tex) parca = ['⁍', [['e', tex]]]; }
-      if (k.islem === 'emoji') { const em = await emojiSec(m || this.kap, { kaldirilabilir: false }); if (em) parca = [em]; }
-      const yeni = parca ? rtBirlestir(rtDilim(b.properties.title, 0, konum), [parca], rtDilim(b.properties.title, konum)) : b.properties.title;
-      b.properties.title = yeni;
-      tx([op.set('block', b.id, ['properties', 'title'], yeni)]);
-      this.blokYenile(b.id);
-      this.odakla(b.id, konum + (parca ? parca[0].length : 0));
+    if (k.operation === 'date' || k.operation === 'ieq' || k.operation === 'emoji') {
+      let piece = null;
+      if (k.operation === 'date') piece = ['‣', [['d', { type: 'date', start_date: dateKey(Date.now()) }]]];
+      if (k.operation === 'ieq') { const tex = await ask('Row inside denklem (TeX)', 'E = mc^2'); if (tex) piece = ['⁍', [['e', tex]]]; }
+      if (k.operation === 'emoji') { const em = await pickEmoji(m || this.shell, { kaldirilabilir: false }); if (em) piece = [em]; }
+      const newItem = piece ? rtMerge(rtSlice(b.properties.title, 0, position), [piece], rtSlice(b.properties.title, position)) : b.properties.title;
+      b.properties.title = newItem;
+      tx([op.set('block', b.id, ['properties', 'title'], newItem)]);
+      this.refreshBlock(b.id);
+      this.focusTo(b.id, position + (piece ? piece[0].length : 0));
       return;
     }
-    if (k.tip && METIN_TIPLERI.has(k.tip) && METIN_TIPLERI.has(b.type) && (bos || k.tip !== 'page')) {
-      tx([metinOp]);
-      this.tipDegistir(b.id, k.tip, { imlec: konum, format: k.tip === 'todo' ? { checked: false } : k.format || (b.format?.toggleable ? { toggleable: null } : undefined) });
+    if (k.type && TEXT_TYPES.has(k.type) && TEXT_TYPES.has(b.type) && (blank || k.type !== 'page')) {
+      tx([textOp]);
+      this.typeChange(b.id, k.type, { cursor: position, format: k.type === 'todo' ? { checked: false } : k.format || (b.format?.toggleable ? { toggleable: null } : undefined) });
       return;
     }
-    if (k.islem === 'sablon' || k.islem === 'iceri' || k.islem === 'toplanti') {
-      tx([metinOp]);
-      if (k.islem === 'sablon') yay('sablon-sec', { hedef: m || this.kap, sayfaId: this.kokId });
-      else if (k.islem === 'iceri') yay('iceri-aktar', { sayfaId: this.kokId });
-      else yay('toplanti-notu', {});
+    if (k.operation === 'template' || k.operation === 'import' || k.operation === 'meeting') {
+      tx([textOp]);
+      if (k.operation === 'template') emit('pick-template', { target: m || this.shell, pageId: this.rootId });
+      else if (k.operation === 'import') emit('import-content', { pageId: this.rootId });
+      else emit('meeting-note', {});
       return;
     }
-    // yeni blok: bos metin blogu yerine gecer, dolu ise altina eklenir
-    const ops = [metinOp];
-    let yerine = bos && METIN_TIPLERI.has(b.type) && !canli(b.content).length;
-    const ebeveyn = b.parent_id;
-    const konumBilgisi = { after: b.id };
-    let hedefId;
-    let odak = null;
-    if (k.db || k.dbSayfa) {
-      const tip = k.dbSayfa ? 'collection_view_page' : 'collection_view';
-      const r = blokOlusturOps(ebeveyn, { tip, konum: konumBilgisi });
-      const d = dbOlusturOps(r.id, k.db || k.dbSayfa, k.dbSayfa ? 'Adsız veritabanı' : 'Adsız veritabanı');
+    // new block: an empty text block is replaced; if it has content, the new block is inserted below it
+    const ops = [textOp];
+    let instead = blank && TEXT_TYPES.has(b.type) && !live(b.content).length;
+    const parent = b.parent_id;
+    const positionInfo = { after: b.id };
+    let targetId;
+    let focusRing = null;
+    if (k.db || k.dbPage) {
+      const type = k.dbPage ? 'collection_view_page' : 'collection_view';
+      const r = createBlockOps(parent, { type, placeInfo: positionInfo });
+      const d = dbCreateOps(r.id, k.db || k.dbPage, k.dbPage ? 'Untitled database' : 'Untitled database');
       ops.push(...r.ops, ...d.ops);
-      hedefId = r.id;
-      if (k.dbSayfa) { if (yerine) ops.push(...blokSilOps(b.id)); await tx(ops); yay('agac', null); yay('git', hedefId); return; }
-    } else if (/^sutun\d$/.test(k.islem || '')) {
-      const n = +k.islem.slice(5);
-      const r = blokOlusturOps(ebeveyn, { tip: 'column_list', konum: konumBilgisi });
+      targetId = r.id;
+      if (k.dbPage) { if (instead) ops.push(...deleteBlockOps(b.id)); await tx(ops); emit('tree', null); emit('go', targetId); return; }
+    } else if (/^column\d$/.test(k.operation || '')) {
+      const n = +k.operation.slice(5);
+      const r = createBlockOps(parent, { type: 'column_list', placeInfo: positionInfo });
       ops.push(...r.ops);
       for (let i = 0; i < n; i++) {
-        const s = blokOlusturOps(r.id, { tip: 'column', format: { column_ratio: 1 } });
-        const t = blokOlusturOps(s.id, {});
+        const s = createBlockOps(r.id, { type: 'column', format: { column_ratio: 1 } });
+        const t = createBlockOps(s.id, {});
         ops.push(...s.ops, ...t.ops);
-        if (i === 0) odak = t.id;
+        if (i === 0) focusRing = t.id;
       }
-      hedefId = r.id;
-    } else if (k.islem === 'senkron') {
-      const r = blokOlusturOps(ebeveyn, { tip: 'transclusion_container', konum: konumBilgisi });
-      const t = blokOlusturOps(r.id, {});
+      targetId = r.id;
+    } else if (k.operation === 'sync') {
+      const r = createBlockOps(parent, { type: 'transclusion_container', placeInfo: positionInfo });
+      const t = createBlockOps(r.id, {});
       ops.push(...r.ops, ...t.ops);
-      hedefId = r.id; odak = t.id;
-    } else if (k.islem === 'sekme') {
-      const r = blokOlusturOps(ebeveyn, { tip: 'tab', konum: konumBilgisi });
+      targetId = r.id; focusRing = t.id;
+    } else if (k.operation === 'tabs') {
+      const r = createBlockOps(parent, { type: 'tab', placeInfo: positionInfo });
       ops.push(...r.ops);
-      for (const ad of ['Sekme 1', 'Sekme 2']) {
-        const pn = blokOlusturOps(r.id, { tip: 'tab_panel', rt: [[ad]] });
-        const t = blokOlusturOps(pn.id, {});
+      for (const label of ['Tab 1', 'Tab 2']) {
+        const pn = createBlockOps(r.id, { type: 'tab_panel', rt: [[label]] });
+        const t = createBlockOps(pn.id, {});
         ops.push(...pn.ops, ...t.ops);
-        if (!odak) odak = t.id;
+        if (!focusRing) focusRing = t.id;
       }
-      hedefId = r.id;
-    } else if (k.islem === 'sayfa_baglanti') {
-      const sid = await this.sayfaSec(m || this.kap);
-      if (!sid) { tx([metinOp]); return; }
-      const r = blokOlusturOps(ebeveyn, { tip: 'alias', konum: konumBilgisi, format: { alias_pointer: { id: sid, table: 'block', spaceId: durum.spaceId } } });
+      targetId = r.id;
+    } else if (k.operation === 'page_link') {
+      const sid = await this.pageSelect(m || this.shell);
+      if (!sid) { tx([textOp]); return; }
+      const r = createBlockOps(parent, { type: 'alias', placeInfo: positionInfo, format: { alias_pointer: { id: sid, table: 'block', spaceId: appState.spaceId } } });
       ops.push(...r.ops);
-      hedefId = r.id;
-    } else if (k.islem === 'bagli_db') {
-      const kid = await this.koleksiyonSec(m || this.kap);
-      if (!kid) { tx([metinOp]); return; }
-      const gid = yeniId();
-      const r = blokOlusturOps(ebeveyn, { tip: 'collection_view', konum: konumBilgisi, ekstra: { collection_id: kid, view_ids: [gid] } });
-      ops.push(...r.ops, op.set('collection_view', gid, [], { type: 'table', name: 'Tablo', query2: {}, format: {}, parent_id: r.id, parent_table: 'block' }));
-      hedefId = r.id;
-    } else if (k.tip === 'page') {
-      const r = blokOlusturOps(ebeveyn, { tip: 'page', konum: konumBilgisi });
+      targetId = r.id;
+    } else if (k.operation === 'linked_db') {
+      const newCollectionKey = await this.collectionSelect(m || this.shell);
+      if (!newCollectionKey) { tx([textOp]); return; }
+      const gid = newId();
+      const r = createBlockOps(parent, { type: 'collection_view', placeInfo: positionInfo, extras: { collection_id: newCollectionKey, view_ids: [gid] } });
+      ops.push(...r.ops, op.set('collection_view', gid, [], { type: 'table', name: 'Table', query2: {}, format: {}, parent_id: r.id, parent_table: 'block' }));
+      targetId = r.id;
+    } else if (k.type === 'page') {
+      const r = createBlockOps(parent, { type: 'page', placeInfo: positionInfo });
       ops.push(...r.ops);
-      if (yerine) ops.push(...blokSilOps(b.id));
+      if (instead) ops.push(...deleteBlockOps(b.id));
       await tx(ops);
-      yay('agac', null);
-      yay('git', r.id);
+      emit('tree', null);
+      emit('go', r.id);
       return;
     } else {
       const format = {};
-      if (k.tip === 'table') { format.table_block_column_order = [kisaId(), kisaId(), kisaId()]; format.table_block_column_header = true; }
-      if (k.tip === 'code') format.code_language = 'python';
-      if (k.tip === 'drawing') format.cizim = { yukseklik: 320, cizgiler: [] };
-      if (k.tip === 'button') format.button = { ad: 'Yeni buton', ikon: '⏺', eylemler: [] };
-      const r = blokOlusturOps(ebeveyn, { tip: k.tip, konum: konumBilgisi, format });
+      if (k.type === 'table') { format.table_block_column_order = [shortId(), shortId(), shortId()]; format.table_block_column_header = true; }
+      if (k.type === 'code') format.code_language = 'python';
+      if (k.type === 'drawing') format.drawing = { height: 320, strokes: [] };
+      if (k.type === 'button') format.button = { name: 'New button', icon: '⏺', actions: [] };
+      const r = createBlockOps(parent, { type: k.type, placeInfo: positionInfo, format });
       ops.push(...r.ops);
-      hedefId = r.id;
-      if (k.tip === 'table') for (let i = 0; i < 3; i++) ops.push(...blokOlusturOps(r.id, { tip: 'table_row' }).ops);
-      if (k.tip === 'code') odak = r.id;
-      if (k.tip === 'divider') { const t = blokOlusturOps(ebeveyn, { konum: { after: r.id } }); ops.push(...t.ops); odak = t.id; }
+      targetId = r.id;
+      if (k.type === 'table') for (let i = 0; i < 3; i++) ops.push(...createBlockOps(r.id, { type: 'table_row' }).ops);
+      if (k.type === 'code') focusRing = r.id;
+      if (k.type === 'divider') { const t = createBlockOps(parent, { placeInfo: { after: r.id } }); ops.push(...t.ops); focusRing = t.id; }
     }
-    if (yerine) ops.push(...blokSilOps(b.id));
+    if (instead) ops.push(...deleteBlockOps(b.id));
     tx(ops);
-    this.ebeveynYenile(ebeveyn);
-    if (odak) this.odakla(odak, 0);
-    else if (hedefId && k.tip === 'button') setTimeout(() => this.butonAyarla(hedefId), 30);
-    else if (hedefId && ['image', 'video', 'file', 'bookmark', 'embed', 'audio', 'pdf'].includes(k.tip)) {
-      const el = this.kap.querySelector(`[data-medya="${CSS.escape(hedefId)}"]`);
-      if (el) this.medyaSec(hedefId, el);
-    } else if (k.tip === 'equation') {
-      const el = this.kap.querySelector(`.blok[data-id="${CSS.escape(hedefId)}"] .denklem`);
-      if (el) this.denklemDuzenle(hedefId, el);
+    this.refreshParent(parent);
+    if (focusRing) this.focusTo(focusRing, 0);
+    else if (targetId && k.type === 'button') setTimeout(() => this.buttonSetFn(targetId), 30);
+    else if (targetId && ['image', 'video', 'file', 'bookmark', 'embed', 'audio', 'pdf'].includes(k.type)) {
+      const el = this.shell.querySelector(`[data-medya="${CSS.escape(targetId)}"]`);
+      if (el) this.mediaSelect(targetId, el);
+    } else if (k.type === 'equation') {
+      const el = this.shell.querySelector(`.block[data-id="${CSS.escape(targetId)}"] .equation`);
+      if (el) this.equationEdit(targetId, el);
     }
   }
 
-  bahsetMenusuAc(sorgu) {
-    const takip = this.bahset;
-    const q = sorgu.toLocaleLowerCase('tr');
-    const sayfalar = [...durum.sayfalar.values()].filter(s => s.id !== this.kokId && icerir(s.baslik, q)).slice(0, 8);
-    const bugun = new Date();
-    const gun = n => tarihAnahtari(bugun.getTime() + n * 86400000);
-    const kisiler = kisiListesi().filter(k => !q || icerir(k.ad, q)).slice(0, 5);
-    // metinde hatirlaticili tarih: "hatırlat" yazilinca secenekler cogalir.
-    const hatSorgu = /^(hat|rem)/.test(q);
-    const birSaatSonra = new Date(Date.now() + 60 * 60000);
-    birSaatSonra.setMinutes(Math.ceil(birSaatSonra.getMinutes() / 5) * 5, 0, 0);
-    const hatirlat = (tarih, saat) => ['‣', [['d', { type: 'date', start_date: tarih, start_time: saat, reminder: { value: 0, unit: 'minute' } }]]];
-    const hatirlaticilar = [
-      ['1 saat sonra hatırlat', tarihAnahtari(birSaatSonra.getTime()), birSaatSonra.toTimeString().slice(0, 5)],
-      ['Bu akşam 18:00\'de hatırlat', gun(0), '18:00'],
-      ['Yarın 09:00\'da hatırlat', gun(1), '09:00'],
-      ['Gelecek hafta 09:00\'da hatırlat', gun(7), '09:00'],
-    ].filter(([ad], i) => hatSorgu ? true : (!q ? i === 2 : icerir(ad, q)));
-    const ogeler = [
-      ...(kisiler.length ? [{ baslik: 'Kişiler' }] : []),
-      ...kisiler.map(k => ({ ad: k.ad, ikon: '👤', aciklama: k.ben ? 'Siz' : '', tik: () => this.bahsetEkle(['‣', [['u', k.id]]], takip) })),
-      { baslik: 'Sayfalar' },
-      ...sayfalar.map(s => ({ ad: s.baslik, ikon: s.ikon || '📄', tik: () => this.bahsetEkle(['‣', [['p', s.id]]], takip) })),
-      ...(sayfalar.length ? [] : [{ ad: 'Eşleşen sayfa yok', ikon: '·', pasif: true }]),
-      { baslik: 'Tarih ve hatırlatıcı' },
-      ...[['Bugün', 0], ['Yarın', 1], ['Gelecek hafta', 7]].filter(([ad]) => icerir(ad, q) || !q)
-        .map(([ad, n]) => ({ ad, ikon: '📅', aciklama: tarihYaz(gun(n)), tik: () => this.bahsetEkle(['‣', [['d', { type: 'date', start_date: gun(n) }]]], takip) })),
-      ...hatirlaticilar.map(([ad, tarih, saat]) => ({ ad, ikon: '⏰', aciklama: tarihYaz(tarih) + ' ' + saat, tik: () => this.bahsetEkle(hatirlat(tarih, saat), takip) })),
+  mentionMenusuOpen(query) {
+    const follow = this.mentionMenu;
+    const q = query.toLocaleLowerCase('tr');
+    const pages = [...appState.pages.values()].filter(s => s.id !== this.rootId && containsText(s.title, q)).slice(0, 8);
+    const today = new Date();
+    const dayOfMonth = n => dateKey(today.getTime() + n * 86400000);
+    const people = personList().filter(k => !q || containsText(k.name, q)).slice(0, 5);
+    // in text, a date with a reminder: when "remind" is typed, the options multiply.
+    const ruleQuery = /^(hat|rem)/.test(q);
+    const oneHourLater = new Date(Date.now() + 60 * 60000);
+    oneHourLater.setMinutes(Math.ceil(oneHourLater.getMinutes() / 5) * 5, 0, 0);
+    const remind = (date, timeOfDay) => ['‣', [['d', { type: 'date', start_date: date, start_time: timeOfDay, reminder: { value: 0, unit: 'minute' } }]]];
+    const reminders = [
+      ['Reminder in 1 hour', dateKey(oneHourLater.getTime()), oneHourLater.toTimeString().slice(0, 5)],
+      ['Tonight at 18:00', dayOfMonth(0), '18:00'],
+      ['Tomorrow 09:00\'da remind', dayOfMonth(1), '09:00'],
+      ['Next week at 09:00 reminder', dayOfMonth(7), '09:00'],
+    ].filter(([label], i) => ruleQuery ? true : (!q ? i === 2 : containsText(label, q)));
+    const items = [
+      ...(people.length ? [{ title: 'Personler' }] : []),
+      ...people.map(k => ({ name: k.name, icon: '👤', description: k.ben ? 'Siz' : '', click: () => this.mentionAdd(['‣', [['u', k.id]]], follow) })),
+      { title: 'Pagelar' },
+      ...pages.map(s => ({ name: s.title, icon: s.icon || '📄', click: () => this.mentionAdd(['‣', [['p', s.id]]], follow) })),
+      ...(pages.length ? [] : [{ name: 'No matching page', icon: '·', inactive: true }]),
+      { title: 'Date and reminder' },
+      ...[['Today', 0], ['Tomorrow', 1], ['Next week', 7]].filter(([label]) => containsText(label, q) || !q)
+        .map(([label, n]) => ({ name: label, icon: '📅', description: writeDate(dayOfMonth(n)), click: () => this.mentionAdd(['‣', [['d', { type: 'date', start_date: dayOfMonth(n) }]]], follow) })),
+      ...reminders.map(([label, date, timeOfDay]) => ({ name: label, icon: '⏰', description: writeDate(date) + ' ' + timeOfDay, click: () => this.mentionAdd(remind(date, timeOfDay), follow) })),
     ];
-    if (!kisiListesi().length && !this._kisiIstendi) { this._kisiIstendi = true; kisileriYukle().then(() => { if (this.bahset === takip && this.acikMenu) this.bahsetMenusuAc(sorgu); }); }
-    if (this.acikMenu) { const eski = this.acikMenu; this.acikMenu = null; eski.kapat(); }
-    this.bahset = takip;
-    this.acikMenu = menu(imlecKutusu() || this.kap, ogeler, { genislik: 300, kapaninca: () => { if (this.acikMenu === yeniMenu) { this.bahset = null; this.acikMenu = null; } } });
-    const yeniMenu = this.acikMenu;
+    if (!personList().length && !this.personRequested) { this.personRequested = true; loadPeople().then(() => { if (this.mentionMenu === follow && this.openMenu) this.mentionMenusuOpen(query); }); }
+    if (this.openMenu) { const old = this.openMenu; this.openMenu = null; old.close(); }
+    this.mentionMenu = follow;
+    this.openMenu = menu(caretBox() || this.shell, items, { width: 300, on_close: () => { if (this.openMenu === newMenu) { this.mentionMenu = null; this.openMenu = null; } } });
+    const newMenu = this.openMenu;
   }
 
-  // Tarih bahsetmesine tiklayinca: tarih, saat ve hatirlatici duzenlenir
-  tarihBahsetmeDuzenle(el) {
-    const blokEl = el.closest('.blok[data-id]');
-    const m = el.closest('.metin');
-    const b = blokEl && B[blokEl.dataset.id];
+  // Clicking a date mention edits the date, time and reminder
+  dateMentionEdit(el) {
+    const blockEl = el.closest('.block[data-id]');
+    const m = el.closest('.text');
+    const b = blockEl && B[blockEl.dataset.id];
     if (!b || !m) return;
-    const sira = [...m.querySelectorAll('.bahsetme[data-d]')].indexOf(el);
+    const order = [...m.querySelectorAll('.mention[data-d]')].indexOf(el);
     let d;
     try { d = JSON.parse(el.dataset.d); } catch { return; }
-    const tarih = h('input', { class: 'giris', type: 'date', value: d.start_date || '' });
-    const saat = h('input', { class: 'giris', type: 'time', value: d.start_time || '' });
-    const SECENEK = [['', 'Yok'], ['0:minute', 'Zamanında'], ['5:minute', '5 dakika önce'], ['30:minute', '30 dakika önce'],
-      ['1:hour', '1 saat önce'], ['1:day', '1 gün önce'], ['2:day', '2 gün önce'], ['1:week', '1 hafta önce']];
-    const hat = h('select', { class: 'giris' }, ...SECENEK.map(([v, ad]) => h('option', { value: v, text: ad })));
-    hat.value = d.reminder ? `${d.reminder.value || 0}:${d.reminder.unit || 'minute'}` : '';
-    if (![...hat.options].some(o => o.value === hat.value)) hat.value = '0:minute';
-    const not = h('div', { class: 'soluk kucuk-yazi', text: 'Saat boşsa hatırlatıcı 09:00\'a göre hesaplanır.' });
-    popover(el, h('div', { class: 'tarih-secici' }, h('label', {}, 'Tarih'), tarih, h('label', {}, 'Saat'), saat,
-      h('label', {}, 'Hatırlatıcı'), hat, not), { genislik: 240, kapaninca: () => {
-      const yeni = { type: 'date', start_date: tarih.value || d.start_date };
-      if (saat.value) yeni.start_time = saat.value;
-      if (hat.value) { const [v, u] = hat.value.split(':'); yeni.reminder = { value: Number(v), unit: u }; if (!saat.value) yeni.reminder.time = '09:00'; }
-      if (JSON.stringify(yeni) === JSON.stringify(d)) return;
+    const date = h('input', { class: 'input', type: 'date', value: d.start_date || '' });
+    const timeOfDay = h('input', { class: 'input', type: 'time', value: d.start_time || '' });
+    const OPTION = [['', 'None'], ['0:minute', 'At time of event'], ['5:minute', '5 minutes before'], ['30:minute', '30 minutes before'],
+      ['1:hour', '1 hour before'], ['1:day', '1 day before'], ['2:day', '2 days before'], ['1:week', '1 week before']];
+    const rule = h('select', { class: 'input' }, ...OPTION.map(([v, label]) => h('option', { value: v, text: label })));
+    rule.value = d.reminder ? `${d.reminder.value || 0}:${d.reminder.unit || 'minute'}` : '';
+    if (![...rule.options].some(o => o.value === rule.value)) rule.value = '0:minute';
+    const not = h('div', { class: 'muted small-text', text: 'If no time is set, the reminder is calculated for 09:00.' });
+    popover(el, h('div', { class: 'date-picker' }, h('label', {}, 'Date'), date, h('label', {}, 'Time'), timeOfDay,
+      h('label', {}, 'Reminder'), rule, not), { width: 240, on_close: () => {
+      const newItem = { type: 'date', start_date: date.value || d.start_date };
+      if (timeOfDay.value) newItem.start_time = timeOfDay.value;
+      if (rule.value) { const [v, u] = rule.value.split(':'); newItem.reminder = { value: Number(v), unit: u }; if (!timeOfDay.value) newItem.reminder.time = '09:00'; }
+      if (JSON.stringify(newItem) === JSON.stringify(d)) return;
       let n = -1;
       const rt = (b.properties.title || []).map(p => {
         if (!Array.isArray(p) || !(p[1] || []).some(x => x[0] === 'd')) return p;
         n++;
-        return n === sira ? ['‣', [['d', yeni]]] : p;
+        return n === order ? ['‣', [['d', newItem]]] : p;
       });
       b.properties.title = rt;
-      bekleyeniAl('t:' + b.id);
+      takePending('t:' + b.id);
       tx([op.set('block', b.id, ['properties', 'title'], rt)]);
-      metinYaz(m, rt);
-      if (yeni.reminder) bildir('⏰ Hatırlatıcı kuruldu: ' + tarihYaz(yeni.start_date) + ' ' + (yeni.start_time || '09:00'));
+      textWrite(m, rt);
+      if (newItem.reminder) notify('⏰ Reminder kuruldu: ' + writeDate(newItem.start_date) + ' ' + (newItem.start_time || '09:00'));
     } });
   }
 
-  bahsetEkle(parca, takip) {
-    this.bahset = null;
-    if (!takip) return;
-    const { m, b, konum } = this.tetikMetniniSil(takip);
-    const yeni = rtBirlestir(rtDilim(b.properties.title, 0, konum), [parca, [' ']], rtDilim(b.properties.title, konum));
-    b.properties.title = yeni;
-    bekleyeniAl('t:' + b.id);
-    tx([op.set('block', b.id, ['properties', 'title'], yeni)]);
-    if (m) { metinYaz(m, yeni); m.focus(); imlecKoy(m, konum + 2); }
+  mentionAdd(piece, follow) {
+    this.mentionMenu = null;
+    if (!follow) return;
+    const { m, b, placeInfo: position } = this.triggerTextDelete(follow);
+    const newItem = rtMerge(rtSlice(b.properties.title, 0, position), [piece, [' ']], rtSlice(b.properties.title, position));
+    b.properties.title = newItem;
+    takePending('t:' + b.id);
+    tx([op.set('block', b.id, ['properties', 'title'], newItem)]);
+    if (m) { textWrite(m, newItem); m.focus(); setCaret(m, position + 2); }
   }
 
-  // tiklama
-  tik(e) {
+  // click
+  click(e) {
     const t = e.target;
-    const git = t.closest('[data-git]');
-    if (git && this.kap.contains(git)) { e.preventDefault(); yay('git', git.dataset.git); return; }
-    const kaydir = t.closest('[data-kaydir]');
-    if (kaydir) { e.preventDefault(); this.blogaGit(kaydir.dataset.kaydir); return; }
-    const bahsetme = t.closest('.bahsetme[data-p]');
-    if (bahsetme) { e.preventDefault(); yay('git', bahsetme.dataset.p); return; }
-    const tarihB = t.closest('.bahsetme[data-d]');
-    if (tarihB && this.kap.contains(tarihB)) { e.preventDefault(); if (!this.kilitli) this.tarihBahsetmeDuzenle(tarihB); return; }
+    const go = t.closest('[data-go]');
+    if (go && this.shell.contains(go)) { e.preventDefault(); emit('go', go.dataset.go); return; }
+    const scroll = t.closest('[data-scroll]');
+    if (scroll) { e.preventDefault(); this.goToBlock(scroll.dataset.scroll); return; }
+    const mention = t.closest('.mention[data-p]');
+    if (mention) { e.preventDefault(); emit('go', mention.dataset.p); return; }
+    const dateB = t.closest('.mention[data-d]');
+    if (dateB && this.shell.contains(dateB)) { e.preventDefault(); if (!this.locked) this.dateMentionEdit(dateB); return; }
     const ieq = t.closest('.ieq');
-    if (ieq && !this.kilitli) { this.satirIciDenklemDuzenle(ieq); return; }
-    const a = t.closest('.metin a[href]');
-    if (a) { e.preventDefault(); this.baglantiBalonu(a); return; }
-    if (t.closest('.yorumlu')) { const blok = t.closest('.blok'); if (blok) yay('yorumlar-ac', { blokId: blok.dataset.id }); }
-    const blokEl = t.closest('.blok');
-    if (!blokEl || !this.kap.contains(blokEl)) { if (!t.closest('.popover')) this.sec([]); return; }
-    const id = blokEl.dataset.id;
-    if (t.classList.contains('todo-kutu')) { e.preventDefault(); if (!this.kilitli) this.todoDegistir(id); return; }
-    if (t.classList.contains('toggle-ok')) { this.toggleDegistir(id); return; }
-    if (t.classList.contains('callout-ikon') && !this.kilitli) {
-      emojiSec(t, { kaldirilabilir: false }).then(em => { if (em) this.formatYaz('page_icon', em, id); });
+    if (ieq && !this.locked) { this.rowInnerEquationEdit(ieq); return; }
+    const a = t.closest('.text a[href]');
+    if (a) { e.preventDefault(); this.linkBalonu(a); return; }
+    if (t.closest('.commented')) { const block = t.closest('.block'); if (block) emit('open-comments', { blockId: block.dataset.id }); }
+    const blockEl = t.closest('.block');
+    if (!blockEl || !this.shell.contains(blockEl)) { if (!t.closest('.popover')) this.choice([]); return; }
+    const id = blockEl.dataset.id;
+    if (t.classList.contains('todo-box')) { e.preventDefault(); if (!this.locked) this.todoChange(id); return; }
+    if (t.classList.contains('toggle-arrow')) { this.toggleChange(id); return; }
+    if (t.classList.contains('callout-icon') && !this.locked) {
+      pickEmoji(t, { kaldirilabilir: false }).then(em => { if (em) this.formatWrite('page_icon', em, id); });
       return;
     }
-    if (t.classList.contains('tut')) { this.sec(this.secili.includes(id) ? this.secili : [id]); this.blokMenusu(id, t); return; }
-    if (t.classList.contains('tut-ekle')) { this.altinaEkleVeMenu(id, e.altKey); return; }
-    if (t.closest('.bos-medya') && t.closest('.bos-medya').dataset.medya && !this.kilitli) { this.medyaSec(id, t.closest('.bos-medya')); return; }
-    if (t.closest('.denklem') && B[id].type === 'equation' && !this.kilitli) { this.denklemDuzenle(id, t.closest('.denklem')); return; }
-    if (['divider', 'image', 'video', 'file', 'bookmark', 'embed', 'equation'].includes(B[id].type) && !t.closest('.metin, a, iframe, video')) this.sec([id]);
+    if (t.classList.contains('hold')) { this.choice(this.selected.includes(id) ? this.selected : [id]); this.blockMenusu(id, t); return; }
+    if (t.classList.contains('hold-add')) { this.belowAddAndMenu(id, e.altKey); return; }
+    if (t.closest('.empty-media') && t.closest('.empty-media').dataset.mediaItems && !this.locked) { this.mediaSelect(id, t.closest('.empty-media')); return; }
+    if (t.closest('.equation') && B[id].type === 'equation' && !this.locked) { this.equationEdit(id, t.closest('.equation')); return; }
+    if (['divider', 'image', 'video', 'file', 'bookmark', 'embed', 'equation'].includes(B[id].type) && !t.closest('.text, a, iframe, video')) this.choice([id]);
   }
 
-  baglantiBalonu(a) {
+  linkBalonu(a) {
     const url = a.dataset.href || a.getAttribute('href');
-    const m = a.closest('.metin');
-    const p = popover(a, h('div', { class: 'baglanti-balonu' },
-      h('span', { class: 'baglanti-url', text: url }),
-      h('button', { class: 'kucuk-dugme', text: 'Aç', onclick: () => { p.kapat(); window.open(guvenliUrl(url), '_blank', 'noopener'); } }),
-      h('button', { class: 'kucuk-dugme', text: 'Kopyala', onclick: () => { p.kapat(); panoyaKopyala(url); } }),
-      !this.kilitli ? h('button', { class: 'kucuk-dugme', text: 'Düzenle', onclick: () => { p.kapat(); this.baglantiDuzenle(m, a); } }) : null));
+    const m = a.closest('.text');
+    const p = popover(a, h('div', { class: 'connection-bubble' },
+      h('span', { class: 'connection-url', text: url }),
+      h('button', { class: 'small-button', text: 'Open', onclick: () => { p.close(); window.open(safeUrl(url), '_blank', 'noopener'); } }),
+      h('button', { class: 'small-button', text: 'Copy', onclick: () => { p.close(); copyToClipboard(url); } }),
+      !this.locked ? h('button', { class: 'small-button', text: 'Edit', onclick: () => { p.close(); this.linkDuzenle(m, a); } }) : null));
   }
 
-  baglantiDuzenle(m, a) {
+  linkDuzenle(m, a) {
     const r = document.createRange();
     r.selectNodeContents(a);
     getSelection().removeAllRanges();
     getSelection().addRange(r);
-    this.baglantiEkle(m);
+    this.linkAdd(m);
   }
 
-  altinaEkleVeMenu(id, ustune) {
+  belowAddAndMenu(id, onTop) {
     const b = B[id];
-    const r = blokOlusturOps(b.parent_id, { rt: [['/']], konum: ustune ? { before: id } : { after: id } });
+    const r = createBlockOps(b.parent_id, { rt: [['/']], placeInfo: onTop ? { before: id } : { after: id } });
     tx(r.ops);
-    this.ebeveynYenile(b.parent_id);
-    this.odakla(r.id, 1);
-    const m = this.kap.querySelector(`.metin[data-id="${CSS.escape(r.id)}"]`);
-    this.slash = { id: r.id, bas: 0 };
-    this.acikMenu = menu(m || this.kap, this.komutOgeleri(), { genislik: 300, kapaninca: () => { this.slash = null; this.acikMenu = null; } });
+    this.refreshParent(b.parent_id);
+    this.focusTo(r.id, 1);
+    const m = this.shell.querySelector(`.text[data-id="${CSS.escape(r.id)}"]`);
+    this.slash = { id: r.id, begin: 0 };
+    this.openMenu = menu(m || this.shell, this.commandItems(), { width: 300, on_close: () => { this.slash = null; this.openMenu = null; } });
   }
 
-  denklemDuzenle(id, hedef) {
+  equationEdit(id, target) {
     const b = B[id];
-    const alan = h('textarea', { class: 'giris kod-giris', rows: 4, placeholder: 'örnek: \\frac{a}{b} + \\sqrt{x^2}' });
-    alan.value = rtMetin(b.properties?.title);
-    const onizleme = h('div', { class: 'denklem-onizleme' });
-    const guncelle = () => { onizleme.innerHTML = alan.value ? texMathml(alan.value, true) : ''; };
-    alan.addEventListener('input', guncelle);
-    guncelle();
-    const kaydet = () => {
-      p.kapat();
-      b.properties = { ...b.properties, title: alan.value ? [[alan.value]] : [] };
+    const field = h('textarea', { class: 'input code-input', rows: 4, placeholder: 'example: \\frac{a}{b} + \\sqrt{x^2}' });
+    field.value = rtText(b.properties?.title);
+    const preview = h('div', { class: 'equation-preview' });
+    const updateRow = () => { preview.innerHTML = field.value ? texMathml(field.value, true) : ''; };
+    field.addEventListener('input', updateRow);
+    updateRow();
+    const save = () => {
+      p.close();
+      b.properties = { ...b.properties, title: field.value ? [[field.value]] : [] };
       tx([op.set('block', id, ['properties', 'title'], b.properties.title)]);
-      this.blokYenile(id);
+      this.refreshBlock(id);
     };
-    alan.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); kaydet(); } });
-    const p = popover(hedef, h('div', { class: 'denklem-duzen' }, alan, onizleme,
-      h('div', { class: 'satir' }, h('small', { class: 'soluk', text: 'Desteklenen: \\frac \\sqrt ^ _ \\sum \\int, Yunan harfleri' }),
-        h('button', { class: 'dugme mavi', text: 'Tamam', onclick: kaydet }))), { genislik: 420 });
-    setTimeout(() => alan.focus(), 0);
+    field.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); save(); } });
+    const p = popover(target, h('div', { class: 'equation-layout' }, field, preview,
+      h('div', { class: 'row' }, h('small', { class: 'muted', text: 'Desteklenen: \\frac \\sqrt ^ _ \\sum \\int, Yunan harfleri' }),
+        h('button', { class: 'button blue', text: 'OK', onclick: save }))), { width: 420 });
+    setTimeout(() => field.focus(), 0);
   }
 
-  satirIciDenklemDuzenle(el) {
-    const m = el.closest('.metin');
+  rowInnerEquationEdit(el) {
+    const m = el.closest('.text');
     const id = m.dataset.id;
     const b = B[id];
-    const sira = [...m.querySelectorAll('.ieq')].indexOf(el);
-    sor('Satır içi denklem (TeX)', el.dataset.e).then(tex => {
+    const order = [...m.querySelectorAll('.ieq')].indexOf(el);
+    ask('Row inside denklem (TeX)', el.dataset.e).then(tex => {
       if (tex === null) return;
       let n = -1;
-      const yeni = b.properties.title.map(p => {
-        if ((p[1] || []).some(x => x[0] === 'e')) { n++; if (n === sira) return tex ? ['⁍', [['e', tex]]] : ['']; }
+      const newItem = b.properties.title.map(p => {
+        if ((p[1] || []).some(x => x[0] === 'e')) { n++; if (n === order) return tex ? ['⁍', [['e', tex]]] : ['']; }
         return p;
       });
-      b.properties.title = rtBirlestir(yeni);
+      b.properties.title = rtMerge(newItem);
       tx([op.set('block', id, ['properties', 'title'], b.properties.title)]);
-      this.blokYenile(id);
+      this.refreshBlock(id);
     });
   }
 
-  odakGeldi(e) {
-    const m = e.target.closest?.('.metin');
-    if (m && this.secili.length) this.sec([]);
-    if (m) yay('odak', { sayfa: this });
+  focusEntered(e) {
+    const m = e.target.closest?.('.text');
+    if (m && this.selected.length) this.choice([]);
+    if (m) emit('odak', { page: this });
   }
 
-  odakGitti(e) {
-    const m = e.target.closest?.('.metin.kod');
+  focusLeft(e) {
+    const m = e.target.closest?.('.text.code');
     if (m) {
       const b = B[m.dataset.id];
-      if (b) { const t = rtMetin(b.properties?.title); m.innerHTML = kodRenklendir(t, m.dataset.dil) + (t.endsWith('\n') ? '<br>' : ''); }
+      if (b) { const t = rtText(b.properties?.title); m.innerHTML = highlightCode(t, m.dataset.language) + (t.endsWith('\n') ? '<br>' : ''); }
     }
   }
 
-  // blok secimi
-  sec(ids) {
-    this.kap.querySelectorAll('.blok.secili').forEach(e => e.classList.remove('secili'));
-    this.secili = ids.filter(i => B[i]);
-    for (const id of this.secili) this.kap.querySelector(`.blok[data-id="${CSS.escape(id)}"]`)?.classList.add('secili');
-    if (this.secili.length) yay('odak', { sayfa: this });
+  // block selection
+  choice(ids) {
+    this.shell.querySelectorAll('.block.selected').forEach(e => e.classList.remove('selected'));
+    this.selected = ids.filter(i => B[i]);
+    for (const id of this.selected) this.shell.querySelector(`.block[data-id="${CSS.escape(id)}"]`)?.classList.add('selected');
+    if (this.selected.length) emit('odak', { page: this });
   }
 
-  seciliTus(e) {
-    if (!this.secili.length) return false;
+  selectedKey(e) {
+    if (!this.selected.length) return false;
     const ctrl = e.ctrlKey || e.metaKey;
-    const gorunen = [...this.kap.querySelectorAll('.bloklar .blok')].map(x => x.dataset.id).filter(id => !x_kapali(this.kap, id));
-    const ilk = this.secili[0], son = this.secili.at(-1);
+    const shown = [...this.shell.querySelectorAll('.blocks .block')].map(x => x.dataset.id).filter(id => !x_closed(this.shell, id));
+    const first = this.selected[0], lastItem = this.selected.at(-1);
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
       const ops = [];
-      const ebeveynler = new Set();
-      for (const id of this.kokSecililer()) {
-        ebeveynler.add(B[id].parent_id);
-        if (B[id].type === 'page' || B[id].type === 'collection_view_page') ops.push(...copeTasiOps(id)); else ops.push(...blokSilOps(id));
+      const parents = new Set();
+      for (const id of this.rootSelected()) {
+        parents.add(B[id].parent_id);
+        if (B[id].type === 'page' || B[id].type === 'collection_view_page') ops.push(...trashMoveOps(id)); else ops.push(...deleteBlockOps(id));
       }
       tx(ops);
-      this.sec([]);
-      this.ciz();
-      yay('agac', null);
+      this.choice([]);
+      this.drawAll();
+      emit('tree', null);
       return true;
     }
-    if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); this.cogalt(this.kokSecililer()); return true; }
-    if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); this.seciliKopyala(); return true; }
-    if (ctrl && e.key.toLowerCase() === 'x') { e.preventDefault(); this.seciliKopyala(); tx(this.kokSecililer().flatMap(id => blokSilOps(id))); this.sec([]); this.ciz(); return true; }
-    if (e.key === 'Escape') { this.sec([]); return true; }
-    if (e.key === 'Enter') { e.preventDefault(); const id = this.secili[0]; this.sec([]); this.odakla(id, 'son'); return true; }
+    if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); this.multiply(this.rootSelected()); return true; }
+    if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); this.selectedCopy(); return true; }
+    if (ctrl && e.key.toLowerCase() === 'x') { e.preventDefault(); this.selectedCopy(); tx(this.rootSelected().flatMap(id => deleteBlockOps(id))); this.choice([]); this.drawAll(); return true; }
+    if (e.key === 'Escape') { this.choice([]); return true; }
+    if (e.key === 'Enter') { e.preventDefault(); const id = this.selected[0]; this.choice([]); this.focusTo(id, 'last_time'); return true; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      const yon = e.key === 'ArrowUp' ? -1 : 1;
-      if (ctrl && e.shiftKey) { if (this.secili.length === 1) { this.yukariAsagiTasi(this.secili[0], yon); this.sec([this.secili[0]]); } return true; }
-      const ref = yon < 0 ? ilk : son;
-      const i = gorunen.indexOf(ref);
-      const yeni = gorunen[i + yon];
-      if (!yeni) return true;
-      this.sec(e.shiftKey ? (yon < 0 ? [yeni, ...this.secili] : [...this.secili, yeni]) : [yeni]);
-      this.kap.querySelector(`.blok[data-id="${CSS.escape(yeni)}"]`)?.scrollIntoView({ block: 'nearest' });
+      const dirValue = e.key === 'ArrowUp' ? -1 : 1;
+      if (ctrl && e.shiftKey) { if (this.selected.length === 1) { this.moveUpDown(this.selected[0], dirValue); this.choice([this.selected[0]]); } return true; }
+      const ref = dirValue < 0 ? first : lastItem;
+      const i = shown.indexOf(ref);
+      const newItem = shown[i + dirValue];
+      if (!newItem) return true;
+      this.choice(e.shiftKey ? (dirValue < 0 ? [newItem, ...this.selected] : [...this.selected, newItem]) : [newItem]);
+      this.shell.querySelector(`.block[data-id="${CSS.escape(newItem)}"]`)?.scrollIntoView({ block: 'nearest' });
       return true;
     }
-    if (e.key === 'Tab') { e.preventDefault(); for (const id of this.kokSecililer()) e.shiftKey ? this.cikinti(id) : this.girinti(id); this.sec(this.secili); return true; }
+    if (e.key === 'Tab') { e.preventDefault(); for (const id of this.rootSelected()) e.shiftKey ? this.bulge(id) : this.indent(id); this.choice(this.selected); return true; }
     if (ctrl && e.altKey && /^[0-9]$/.test(e.key)) {
       e.preventDefault();
-      const tip = ['text', 'heading1', 'heading2', 'heading3', 'todo', 'bulleted_list', 'numbered_list', 'toggle', 'code', 'page'][+e.key];
-      for (const id of this.kokSecililer()) this.donustur(id, tip);
+      const type = ['text', 'heading1', 'heading2', 'heading3', 'todo', 'bulleted_list', 'numbered_list', 'toggle', 'code', 'page'][+e.key];
+      for (const id of this.rootSelected()) this.convert(id, type);
       return true;
     }
     return false;
   }
 
-  // Secili bloklardan, atasi da secili olanlari ayikla.
-  kokSecililer() {
-    const s = new Set(this.secili);
-    return this.secili.filter(id => { let p = B[id]?.parent_id; while (p) { if (s.has(p)) return false; p = B[p]?.parent_id; } return true; });
+  // From the selected blocks, drop those whose parent is also selected.
+  rootSelected() {
+    const s = new Set(this.selected);
+    return this.selected.filter(id => { let p = B[id]?.parent_id; while (p) { if (s.has(p)) return false; p = B[p]?.parent_id; } return true; });
   }
 
-  seciliKopyala() {
-    const satirlar = this.kokSecililer().map(id => {
-      const yedek = { content: [id] };
-      const sahte = '__kopya__';
-      B[sahte] = yedek;
-      const md = sayfaMarkdown(sahte);
-      delete B[sahte];
+  selectedCopy() {
+    const rows = this.rootSelected().map(id => {
+      const backup = { content: [id] };
+      const fake = '__copy__';
+      B[fake] = backup;
+      const md = pageMarkdown(fake);
+      delete B[fake];
       return md;
     });
-    panoyaKopyala(satirlar.join('\n'));
+    copyToClipboard(rows.join('\n'));
   }
 
-  fareBas(e) {
-    if (e.button !== 0 || this.kilitli) return;
+  mouseDown(e) {
+    if (e.button !== 0 || this.locked) return;
     const t = e.target;
-    if (t.closest('.metin, button, input, select, textarea, a, .db, iframe, video, .popover, .kapak, .resim-boyut, .sayfa-ikon')) {
-      const boyut = t.closest('.resim-boyut');
-      if (boyut) this.resimBoyutla(e, boyut.dataset.boyut);
+    if (t.closest('.text, button, input, select, textarea, a, .db, iframe, video, .popover, .cover, .image-size, .page-icon')) {
+      const sizeValue = t.closest('.image-size');
+      if (sizeValue) this.imageResize(e, sizeValue.dataset.size);
       return;
     }
-    const sayfa = t.closest('.sayfa');
-    if (!sayfa) return;
-    // bos alandan surukleyerek coklu secim (lastik bant)
-    const bas = { x: e.clientX, y: e.clientY };
-    let kutu = null;
-    const bloklar = [...this.kap.querySelectorAll('.bloklar > .blok, .bloklar .cocuklar > .blok')];
-    const hareket = ev => {
-      if (!kutu && Math.hypot(ev.clientX - bas.x, ev.clientY - bas.y) < 6) return;
-      if (!kutu) { kutu = h('div', { class: 'lastik' }); document.body.append(kutu); getSelection().removeAllRanges(); }
-      const x1 = Math.min(bas.x, ev.clientX), y1 = Math.min(bas.y, ev.clientY), x2 = Math.max(bas.x, ev.clientX), y2 = Math.max(bas.y, ev.clientY);
-      Object.assign(kutu.style, { left: x1 + 'px', top: y1 + 'px', width: (x2 - x1) + 'px', height: (y2 - y1) + 'px' });
-      const secilen = bloklar.filter(b => { const r = b.getBoundingClientRect(); return r.bottom > y1 && r.top < y2 && r.right > x1 && r.left < x2; }).map(b => b.dataset.id);
-      this.sec(secilen);
+    const page = t.closest('.page');
+    if (!page) return;
+    // multi-selection by dragging from empty space (rubber band)
+    const rangeStart = { x: e.clientX, y: e.clientY };
+    let checkboxEl = null;
+    const blocks = [...this.shell.querySelectorAll('.blocks > .block, .blocks .children > .block')];
+    const move = parentPageId => {
+      if (!checkboxEl && Math.hypot(parentPageId.clientX - rangeStart.x, parentPageId.clientY - rangeStart.y) < 6) return;
+      if (!checkboxEl) { checkboxEl = h('div', { class: 'rubber' }); document.body.append(checkboxEl); getSelection().removeAllRanges(); }
+      const x1 = Math.min(rangeStart.x, parentPageId.clientX), y1 = Math.min(rangeStart.y, parentPageId.clientY), x2 = Math.max(rangeStart.x, parentPageId.clientX), y2 = Math.max(rangeStart.y, parentPageId.clientY);
+      Object.assign(checkboxEl.style, { left: x1 + 'px', top: y1 + 'px', width: (x2 - x1) + 'px', height: (y2 - y1) + 'px' });
+      const chosen = blocks.filter(b => { const r = b.getBoundingClientRect(); return r.bottom > y1 && r.top < y2 && r.right > x1 && r.left < x2; }).map(b => b.dataset.id);
+      this.choice(chosen);
     };
-    const birak = () => {
-      removeEventListener('mousemove', hareket);
-      removeEventListener('mouseup', birak);
-      if (kutu) { kutu.remove(); this.sec(this.kokSecililer()); }
+    const drop = () => {
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', drop);
+      if (checkboxEl) { checkboxEl.remove(); this.choice(this.rootSelected()); }
     };
-    addEventListener('mousemove', hareket);
-    addEventListener('mouseup', birak);
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', drop);
   }
 
-  resimBoyutla(e, id) {
+  imageResize(e, id) {
     e.preventDefault();
     const fig = e.target.closest('figure');
-    const bas = e.clientX, w0 = fig.offsetWidth;
+    const rangeStart = e.clientX, w0 = fig.offsetWidth;
     const max = fig.parentElement.offsetWidth;
-    const hareket = ev => { fig.style.width = Math.max(80, Math.min(max, w0 + (ev.clientX - bas))) + 'px'; };
-    const birak = () => {
-      removeEventListener('mousemove', hareket);
-      removeEventListener('mouseup', birak);
+    const move = parentPageId => { fig.style.width = Math.max(80, Math.min(max, w0 + (parentPageId.clientX - rangeStart))) + 'px'; };
+    const drop = () => {
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', drop);
       B[id].format = { ...B[id].format, block_width: fig.offsetWidth };
       tx([op.set('block', id, ['format', 'block_width'], fig.offsetWidth)]);
     };
-    addEventListener('mousemove', hareket);
-    addEventListener('mouseup', birak);
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', drop);
   }
 
-  // blok menusu
-  blokMenusu(id, hedef, sadeceDonustur = false) {
+  // block menusu
+  blockMenusu(id, target, convertOnly = false) {
     const b = B[id];
-    const donustur = Object.entries(TIP_ADLARI).map(([tip, [ad, ikon]]) => ({ ad, ikon, secili: b.type === tip, tik: () => { this.secili.length > 1 ? this.kokSecililer().forEach(i => this.donustur(i, tip)) : this.donustur(id, tip); } }));
-    if (sadeceDonustur) { menu(hedef, donustur, { genislik: 220 }); return; }
-    const renkler = [{ baslik: 'Metin' }, ...RENKLER.map(([k, ad]) => ({ ad, ikonHtml: `<span class="renk-ornek renk-${k}">A</span>`, ikon: 'A', tik: () => this.blokRengi(k) })),
-      { baslik: 'Arka plan' }, ...RENKLER.filter(([k]) => k !== 'default').map(([k, ad]) => ({ ad: ad + ' arka plan', ikonHtml: `<span class="renk-ornek renk-${k}_background">A</span>`, ikon: 'A', tik: () => this.blokRengi(k + '_background') }))];
-    const ogeler = [
-      { baslik: TIP_ADLARI[b.type]?.[0] || b.type },
-      { ad: 'Sil', ikon: '🗑', kisayol: 'Del', tik: () => this.seciliTus(new KeyboardEvent('keydown', { key: 'Delete' })) },
-      { ad: 'Çoğalt', ikon: '⧉', kisayol: 'Ctrl+D', tik: () => this.cogalt(this.kokSecililer()) },
-      { ad: 'Dönüştür', ikon: '↻', alt: donustur },
-      { ad: 'Renk', ikon: '🎨', alt: renkler },
-      { ad: 'Bağlantıyı kopyala', ikon: '🔗', tik: () => panoyaKopyala(`#/${this.kokId}?blok=${id}`) },
-      { ad: 'Taşı', ikon: '↪', tik: () => this.tasiMenusu(hedef) },
-      { ad: 'Yorum ekle', ikon: '💬', tik: () => yay('yorum-baslat', { blokId: id }) },
-      { ayirici: true },
-      { ad: 'Son düzenleme: ' + zamanFark(b.last_edited_time), ikon: '🕘', pasif: true },
+    const convert = Object.entries(TYPE_NAMES).map(([type, [label, icon]]) => ({ name: label, icon, selected: b.type === type, click: () => { this.selected.length > 1 ? this.rootSelected().forEach(i => this.convert(i, type)) : this.convert(id, type); } }));
+    if (convertOnly) { menu(target, convert, { width: 220 }); return; }
+    const colors = [{ title: 'Text' }, ...COLORS.map(([k, label]) => ({ name: label, ikonHtml: `<span class="color-sample color-${k}">A</span>`, icon: 'A', click: () => this.blockRengi(k) })),
+      { title: 'Background' }, ...COLORS.filter(([k]) => k !== 'default').map(([k, label]) => ({ name: label + ' background', ikonHtml: `<span class="color-sample color-${k}_background">A</span>`, icon: 'A', click: () => this.blockRengi(k + '_background') }))];
+    const items = [
+      { title: TYPE_NAMES[b.type]?.[0] || b.type },
+      { name: 'Delete', icon: '🗑', shortcut: 'Del', click: () => this.selectedKey(new KeyboardEvent('keydown', { key: 'Delete' })) },
+      { name: 'Duplicate', icon: '⧉', shortcut: 'Ctrl+D', click: () => this.multiply(this.rootSelected()) },
+      { name: 'Convert', icon: '↻', alt: convert },
+      { name: 'Color', icon: '🎨', alt: colors },
+      { name: 'Copy link', icon: '🔗', click: () => copyToClipboard(`#/${this.rootId}?block=${id}`) },
+      { name: 'Move', icon: '↪', click: () => this.moveMenu(target) },
+      { name: 'Add comment', icon: '💬', click: () => emit('comment-start', { blockId: id }) },
+      { splitter: true },
+      { name: 'Last edited: ' + timeDiff(b.last_edited_time), icon: '🕘', inactive: true },
     ];
-    menu(hedef, ogeler, { filtre: true, genislik: 260 });
+    menu(target, items, { filter: true, width: 260 });
   }
 
-  blokRengi(renk) {
+  blockRengi(colorValue) {
     const ops = [];
-    for (const id of this.kokSecililer()) {
+    for (const id of this.rootSelected()) {
       const b = B[id];
       b.format = { ...b.format };
-      if (renk === 'default') delete b.format.block_color; else b.format.block_color = renk;
-      ops.push(op.set('block', id, ['format', 'block_color'], renk === 'default' ? null : renk));
+      if (colorValue === 'default') delete b.format.block_color; else b.format.block_color = colorValue;
+      ops.push(op.set('block', id, ['format', 'block_color'], colorValue === 'default' ? null : colorValue));
     }
     tx(ops);
-    this.kokSecililer().forEach(id => this.blokYenile(id));
+    this.rootSelected().forEach(id => this.refreshBlock(id));
   }
 
-  donustur(id, tip) {
+  convert(id, type) {
     const b = B[id];
-    if (!b || b.type === tip) return;
-    if (tip === 'page') {
-      const cocuklar = canli(b.content);
-      this.tipDegistir(id, 'page');
-      if (cocuklar.length) this.blokYenile(id);
+    if (!b || b.type === type) return;
+    if (type === 'page') {
+      const childrenList = live(b.content);
+      this.typeChange(id, 'page');
+      if (childrenList.length) this.refreshBlock(id);
       return;
     }
-    if (!METIN_TIPLERI.has(b.type) && b.type !== 'code' && b.type !== 'page') return;
-    this.tipDegistir(id, tip, { format: tip === 'todo' ? { checked: false } : undefined });
+    if (!TEXT_TYPES.has(b.type) && b.type !== 'code' && b.type !== 'page') return;
+    this.typeChange(id, type, { format: type === 'todo' ? { checked: false } : undefined });
   }
 
-  async cogalt(ids) {
+  async multiply(ids) {
     const ops = [];
-    let son = null;
+    let lastItem = null;
     for (const id of ids) {
       const b = B[id];
-      const r = await kopyalaOps(id, b.parent_id, b.parent_table || 'block', { after: son && B[son].parent_id === b.parent_id ? son : id });
+      const r = await copyOps(id, b.parent_id, b.parent_table || 'block', { after: lastItem && B[lastItem].parent_id === b.parent_id ? lastItem : id });
       ops.push(...r.ops);
-      son = r.id;
+      lastItem = r.id;
     }
     await tx(ops);
-    this.ciz();
-    yay('agac', null);
+    this.drawAll();
+    emit('tree', null);
   }
 
-  async tasiMenusu(hedef) {
-    const ids = this.kokSecililer();
-    await sayfaAdlariniYukle();
-    const sayfalar = [...durum.sayfalar.values()].filter(s => !ids.includes(s.id) && !s.koleksiyon);
-    menu(hedef, sayfalar.map(s => ({
-      ad: s.baslik, ikon: s.ikon || '📄',
-      tik: async () => {
-        if (!B[s.id]) await sayfaYukle(s.id);
+  async moveMenu(target) {
+    const ids = this.rootSelected();
+    await loadPageNames();
+    const pages = [...appState.pages.values()].filter(s => !ids.includes(s.id) && !s.collection);
+    menu(target, pages.map(s => ({
+      name: s.title, icon: s.icon || '📄',
+      click: async () => {
+        if (!B[s.id]) await loadPage(s.id);
         const ops = [];
-        let son = canli(B[s.id].content).at(-1);
-        for (const id of ids) { ops.push(...tasimaOps(id, s.id, 'block', son ? { after: son } : {})); son = id; }
+        let lastItem = live(B[s.id].content).at(-1);
+        for (const id of ids) { ops.push(...moveOps(id, s.id, 'block', lastItem ? { after: lastItem } : {})); lastItem = id; }
         await tx(ops);
-        bildir(`${ids.length} blok "${s.baslik}" sayfasına taşındı`);
-        this.sec([]);
-        this.ciz();
-        yay('agac', null);
+        notify(`${ids.length} block "${s.title}" to page moved`);
+        this.choice([]);
+        this.drawAll();
+        emit('tree', null);
       },
-    })), { filtre: true, genislik: 300 });
+    })), { filter: true, width: 300 });
   }
 
-  sagTik(e) {
-    const hucre = e.target.closest('.hucre');
-    if (hucre && !this.kilitli) { e.preventDefault(); this.tabloMenusu(hucre, e.clientX, e.clientY); }
+  rightClick(e) {
+    const cellEl = e.target.closest('.cell');
+    if (cellEl && !this.locked) { e.preventDefault(); this.tableMenusu(cellEl, e.clientX, e.clientY); }
   }
 
-  hucreTus(e, m) {
-    const tablo = B[m.dataset.tablo];
-    const satirlar = canli(tablo.content);
-    const sutunlar = tablo.format.table_block_column_order || [];
-    let r = satirlar.indexOf(m.dataset.satir), c = sutunlar.indexOf(m.dataset.sutun);
-    const git = (rr, cc) => {
-      const h2 = this.kap.querySelector(`.hucre[data-satir="${CSS.escape(satirlar[rr])}"][data-sutun="${CSS.escape(sutunlar[cc])}"]`);
-      if (h2) { h2.focus(); imlecKoy(h2, rtUzunluk(B[satirlar[rr]].properties?.[sutunlar[cc]])); }
+  cellKey(e, m) {
+    const table = B[m.dataset.table];
+    const rows = live(table.content);
+    const columns = table.format.table_block_column_order || [];
+    let r = rows.indexOf(m.dataset.row), c = columns.indexOf(m.dataset.column);
+    const go = (rr, cc) => {
+      const h2 = this.shell.querySelector(`.cell[data-row="${CSS.escape(rows[rr])}"][data-column="${CSS.escape(columns[cc])}"]`);
+      if (h2) { h2.focus(); setCaret(h2, rtLength(B[rows[rr]].properties?.[columns[cc]])); }
     };
     if (e.key === 'Tab') {
       e.preventDefault();
-      if (e.shiftKey) { c--; if (c < 0) { c = sutunlar.length - 1; r--; } }
-      else { c++; if (c >= sutunlar.length) { c = 0; r++; } }
-      if (r >= satirlar.length) { this.tabloSatirEkle(tablo.id); setTimeout(() => this.kap.querySelector(`.hucre[data-satir="${CSS.escape(canli(tablo.content).at(-1))}"]`)?.focus(), 0); return; }
-      if (r >= 0) git(r, c);
+      if (e.shiftKey) { c--; if (c < 0) { c = columns.length - 1; r--; } }
+      else { c++; if (c >= columns.length) { c = 0; r++; } }
+      if (r >= rows.length) { this.tableRowAdd(table.id); setTimeout(() => this.shell.querySelector(`.cell[data-row="${CSS.escape(live(table.content).at(-1))}"]`)?.focus(), 0); return; }
+      if (r >= 0) go(r, c);
     } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (r + 1 >= satirlar.length) { const yeni = this.tabloSatirEkle(tablo.id); setTimeout(() => this.kap.querySelector(`.hucre[data-satir="${CSS.escape(yeni)}"][data-sutun="${CSS.escape(sutunlar[c])}"]`)?.focus(), 0); }
-      else git(r + 1, c);
-    } else if (e.key === 'ArrowUp' && ilkSatirda(m) && r > 0) { e.preventDefault(); git(r - 1, c); }
-    else if (e.key === 'ArrowDown' && sonSatirda(m) && r + 1 < satirlar.length) { e.preventDefault(); git(r + 1, c); }
+      if (r + 1 >= rows.length) { const newItem = this.tableRowAdd(table.id); setTimeout(() => this.shell.querySelector(`.cell[data-row="${CSS.escape(newItem)}"][data-column="${CSS.escape(columns[c])}"]`)?.focus(), 0); }
+      else go(r + 1, c);
+    } else if (e.key === 'ArrowUp' && onFirstLine(m) && r > 0) { e.preventDefault(); go(r - 1, c); }
+    else if (e.key === 'ArrowDown' && onLastLine(m) && r + 1 < rows.length) { e.preventDefault(); go(r + 1, c); }
   }
 
-  // yapistirma
-  async yapistir(e) {
-    const m = e.target.closest?.('.metin');
-    if (!m || !this.kap.contains(m)) return;
-    const veri = e.clipboardData;
-    const dosyalar = [...(veri.files || [])];
-    if (dosyalar.length && !m.dataset.baslik && !m.classList.contains('hucre')) {
+  // paste
+  async paste(e) {
+    const m = e.target.closest?.('.text');
+    if (!m || !this.shell.contains(m)) return;
+    const data = e.clipboardData;
+    const fileList = [...(data.files || [])];
+    if (fileList.length && !m.dataset.title && !m.classList.contains('cell')) {
       e.preventDefault();
       const id = m.dataset.id;
-      let son = id;
-      for (const d of dosyalar) {
+      let lastItem = id;
+      for (const d of fileList) {
         try {
-          const r = await dosyaYukle(d);
-          const tip = d.type.startsWith('image/') ? 'image' : d.type.startsWith('video/') ? 'video' : 'file';
-          const y = blokOlusturOps(B[id].parent_id, { tip, konum: { after: son }, format: { display_source: r.url, file_name: r.ad, file_size: r.boyut } });
+          const r = await fileLoad(d);
+          const type = d.type.startsWith('image/') ? 'image' : d.type.startsWith('video/') ? 'video' : 'file';
+          const y = createBlockOps(B[id].parent_id, { type, placeInfo: { after: lastItem }, format: { display_source: r.url, file_name: r.name, file_size: r.size } });
           await tx(y.ops);
-          son = y.id;
-        } catch (err) { bildir(err.message, 'hata'); }
+          lastItem = y.id;
+        } catch (err) { notify(err.message, 'error'); }
       }
-      this.ebeveynYenile(B[id].parent_id);
+      this.refreshParent(B[id].parent_id);
       return;
     }
-    const metin = veri.getData('text/plain') || '';
-    const html = veri.getData('text/html') || '';
-    if (!metin && !html) return;
+    const text = data.getData('text/plain') || '';
+    const html = data.getData('text/html') || '';
+    if (!text && !html) return;
     e.preventDefault();
-    if (m.dataset.baslik || m.classList.contains('hucre') || m.classList.contains('kod')) {
-      document.execCommand('insertText', false, m.dataset.baslik ? metin.replace(/\s*\n\s*/g, ' ') : metin);
+    if (m.dataset.title || m.classList.contains('cell') || m.classList.contains('code')) {
+      document.execCommand('insertText', false, m.dataset.title ? text.replace(/\s*\n\s*/g, ' ') : text);
       return;
     }
     const id = m.dataset.id;
     const b = B[id];
-    const s = secimAraligi(m);
-    if (/^https?:\/\/\S+$/.test(metin.trim()) && s && !s.bos) {
-      const yeni = rtBicim(b.properties.title, s.a, s.b, ['a', metin.trim()], true);
-      b.properties.title = yeni;
-      metinYaz(m, yeni);
-      this.metinKaydet(id, yeni);
+    const s = selectionRange(m);
+    if (/^https?:\/\/\S+$/.test(text.trim()) && s && !s.emptyFlag) {
+      const newItem = rtFormat(b.properties.title, s.a, s.b, ['a', text.trim()], true);
+      b.properties.title = newItem;
+      textWrite(m, newItem);
+      this.textSave(id, newItem);
       return;
     }
-    // Word / Google Docs / web sayfasi: text/html icindeki baslik, liste, kalin, baglanti ve tabloyu koru
-    let liste = null;
+    // Word / Google Docs / web page: keep the title, lists, bold, links and tables in text/html
+    let list = null;
     if (html) {
-      try { const l = htmlBloklar(html); if (htmlTercihEt(l, metin)) liste = l; } catch (err) { console.warn('html yapıştırma', err); }
+      try { const l = htmlBlocks(html); if (preferHtml(l, text)) list = l; } catch (err) { console.warn('HTML paste', err); }
     }
-    if (!liste) {
-      if (!metin.includes('\n')) { document.execCommand('insertText', false, metin); return; }
-      liste = mdBloklar(metin);
+    if (!list) {
+      if (!text.includes('\n')) { document.execCommand('insertText', false, text); return; }
+      list = mdBlocks(text);
     }
-    if (!liste.length) return;
-    // ilk satir mevcut bloga, kalanlar alta
+    if (!list.length) return;
+    // first row goes into the current block, the rest below
     const rt = b.properties.title;
-    const sol = rtDilim(rt, 0, s.a), sag = rtDilim(rt, s.b);
-    const ilk = liste[0];
+    const leftSide = rtSlice(rt, 0, s.a), rightSide = rtSlice(rt, s.b);
+    const first = list[0];
     const ops = [];
-    bekleyeniAl('t:' + id);
-    let kalan = liste;
-    // ilk parca mevcut bloga yalnizca blok bossa ya da ayni tipteyse yapisir; dolu paragrafa baslik yapismaz
-    if (METIN_TIPLERI.has(ilk.tip) && ilk.girinti === 0 && (!rtUzunluk(sol) || ilk.tip === 'text' || ilk.tip === b.type)) {
-      b.properties.title = rtBirlestir(sol, ilk.rt);
+    takePending('t:' + id);
+    let remaining = list;
+    // the first piece is pasted into the current block only if the block is empty or the same type; a title is never pasted into a filled paragraph
+    if (TEXT_TYPES.has(first.type) && first.nestLevel === 0 && (!rtLength(leftSide) || first.type === 'text' || first.type === b.type)) {
+      b.properties.title = rtMerge(leftSide, first.rt);
       ops.push(op.set('block', id, ['properties', 'title'], b.properties.title));
-      if (!rtUzunluk(sol) && ilk.tip !== b.type && b.type === 'text') { b.type = ilk.tip; ops.push(op.set('block', id, ['type'], ilk.tip)); }
-      kalan = liste.slice(1);
-      if (!kalan.length) {
-        // tek parca bicimli metin: imlecin sagindaki kisim ayni blokta kalir
-        const imlec = rtUzunluk(b.properties.title);
-        b.properties.title = rtBirlestir(b.properties.title, sag);
+      if (!rtLength(leftSide) && first.type !== b.type && b.type === 'text') { b.type = first.type; ops.push(op.set('block', id, ['type'], first.type)); }
+      remaining = list.slice(1);
+      if (!remaining.length) {
+        // single formatted text piece: the part to the right of the cursor stays in the same block
+        const cursor = rtLength(b.properties.title);
+        b.properties.title = rtMerge(b.properties.title, rightSide);
         ops[0] = op.set('block', id, ['properties', 'title'], b.properties.title);
         tx(ops);
-        this.ebeveynYenile(b.parent_id);
-        this.odakla(id, imlec);
+        this.refreshParent(b.parent_id);
+        this.focusTo(id, cursor);
         return;
       }
     } else {
-      b.properties.title = sol;
-      ops.push(op.set('block', id, ['properties', 'title'], sol));
+      b.properties.title = leftSide;
+      ops.push(op.set('block', id, ['properties', 'title'], leftSide));
     }
-    const r = bloklarEkleOps(b.parent_id, { after: id }, kalan);
+    const r = blocksAddOps(b.parent_id, { after: id }, remaining);
     ops.push(...r.ops);
-    let sonId = r.idler.at(-1) || id;
-    if (rtUzunluk(sag)) { const y = blokOlusturOps(B[sonId].parent_id, { rt: sag, konum: { after: sonId } }); ops.push(...y.ops); }
+    let lastId = r.idler.at(-1) || id;
+    if (rtLength(rightSide)) { const y = createBlockOps(B[lastId].parent_id, { rt: rightSide, placeInfo: { after: lastId } }); ops.push(...y.ops); }
     tx(ops);
-    this.ebeveynYenile(b.parent_id);
-    this.odakla(sonId, 'son');
+    this.refreshParent(b.parent_id);
+    this.focusTo(lastId, 'last_time');
   }
 
-  // surukle birak
-  surukleBasla(e) {
-    const tut = e.target.closest?.('.tut');
-    if (!tut) return;
-    const el = tut.closest('.blok');
+  // drag and drop
+  dragBegin(e) {
+    const hold = e.target.closest?.('.hold');
+    if (!hold) return;
+    const el = hold.closest('.block');
     const id = el.dataset.id;
-    const ids = this.secili.includes(id) ? this.kokSecililer() : [id];
+    const ids = this.selected.includes(id) ? this.rootSelected() : [id];
     this.surukle = { ids };
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', ids.map(i => rtMetin(B[i].properties?.title)).join('\n'));
+    e.dataTransfer.setData('text/plain', ids.map(i => rtText(B[i].properties?.title)).join('\n'));
     e.dataTransfer.setDragImage(el, 20, 14);
-    this.sec(ids);
+    this.choice(ids);
   }
 
-  surukleUstunde(e) {
-    const dosyaMi = e.dataTransfer.types.includes('Files');
-    if (!this.surukle && !dosyaMi) return;
-    const blok = e.target.closest?.('.blok');
-    if (!blok || !this.kap.contains(blok) || blok.closest('.db')) { this.gostergeGizle(); return; }
-    const id = blok.dataset.id;
-    if (this.surukle && this.surukle.ids.some(s => s === id || blok.closest(`.blok[data-id="${CSS.escape(s)}"]`))) { this.gostergeGizle(); return; }
+  dragOver(e) {
+    const isFile = e.dataTransfer.types.includes('Files');
+    if (!this.surukle && !isFile) return;
+    const block = e.target.closest?.('.block');
+    if (!block || !this.shell.contains(block) || block.closest('.db')) { this.dashboardHide(); return; }
+    const id = block.dataset.id;
+    if (this.surukle && this.surukle.ids.some(s => s === id || block.closest(`.block[data-id="${CSS.escape(s)}"]`))) { this.dashboardHide(); return; }
     e.preventDefault();
-    const r = blok.getBoundingClientRect();
-    let yer = e.clientY < r.top + Math.min(r.height / 2, 16) ? 'ust' : 'alt';
-    if (!dosyaMi && e.clientX > r.right - 48 && !blok.closest('.sutun') && B[id].parent_id === this.kokId) yer = 'sag';
-    this.birakHedefi = { id, yer };
-    if (!this.gosterge) { this.gosterge = h('div', { class: 'birak-gostergesi' }); document.body.append(this.gosterge); }
-    const g = this.gosterge;
+    const r = block.getBoundingClientRect();
+    let spot = e.clientY < r.top + Math.min(r.height / 2, 16) ? 'ust' : 'alt';
+    if (!isFile && e.clientX > r.right - 48 && !block.closest('.column') && B[id].parent_id === this.rootId) spot = 'sag';
+    this.dropTarget = { id, place2: spot };
+    if (!this.gauge) { this.gauge = h('div', { class: 'drop-indicator' }); document.body.append(this.gauge); }
+    const g = this.gauge;
     g.hidden = false;
-    if (yer === 'sag') Object.assign(g.style, { left: r.right - 2 + 'px', top: r.top + 'px', width: '4px', height: r.height + 'px' });
-    else Object.assign(g.style, { left: r.left + 'px', top: (yer === 'ust' ? r.top - 2 : r.bottom - 2) + 'px', width: r.width + 'px', height: '4px' });
+    if (spot === 'sag') Object.assign(g.style, { left: r.right - 2 + 'px', top: r.top + 'px', width: '4px', height: r.height + 'px' });
+    else Object.assign(g.style, { left: r.left + 'px', top: (spot === 'ust' ? r.top - 2 : r.bottom - 2) + 'px', width: r.width + 'px', height: '4px' });
   }
 
-  gostergeGizle() { if (this.gosterge) this.gosterge.hidden = true; this.birakHedefi = null; }
+  dashboardHide() { if (this.gauge) this.gauge.hidden = true; this.dropTarget = null; }
 
-  async birak(e) {
-    const hedef = this.birakHedefi;
-    this.gostergeGizle();
-    if (!hedef) return;
+  async drop(e) {
+    const target = this.dropTarget;
+    this.dashboardHide();
+    if (!target) return;
     e.preventDefault();
-    const hb = B[hedef.id];
+    const hb = B[target.id];
     if (!this.surukle && e.dataTransfer.files.length) {
-      let son = hedef.id;
+      let lastItem = target.id;
       for (const d of e.dataTransfer.files) {
         try {
-          const r = await dosyaYukle(d);
-          const tip = d.type.startsWith('image/') ? 'image' : d.type.startsWith('video/') ? 'video' : 'file';
-          const y = blokOlusturOps(hb.parent_id, { tip, konum: { after: son }, format: { display_source: r.url, file_name: r.ad, file_size: r.boyut } });
+          const r = await fileLoad(d);
+          const type = d.type.startsWith('image/') ? 'image' : d.type.startsWith('video/') ? 'video' : 'file';
+          const y = createBlockOps(hb.parent_id, { type, placeInfo: { after: lastItem }, format: { display_source: r.url, file_name: r.name, file_size: r.size } });
           await tx(y.ops);
-          son = y.id;
-        } catch (err) { bildir(err.message, 'hata'); }
+          lastItem = y.id;
+        } catch (err) { notify(err.message, 'error'); }
       }
-      this.ebeveynYenile(hb.parent_id);
+      this.refreshParent(hb.parent_id);
       return;
     }
     const ids = this.surukle.ids;
     this.surukle = null;
     const ops = [];
-    if (hedef.yer === 'sag') {
-      const liste = blokOlusturOps(hb.parent_id, { tip: 'column_list', konum: { before: hb.id } });
-      const s1 = blokOlusturOps(liste.id, { tip: 'column', format: { column_ratio: 1 } });
-      const s2 = blokOlusturOps(liste.id, { tip: 'column', format: { column_ratio: 1 } });
-      ops.push(...liste.ops, ...s1.ops, ...s2.ops, ...tasimaOps(hb.id, s1.id));
-      let son = null;
-      for (const id of ids) { ops.push(...tasimaOps(id, s2.id, 'block', son ? { after: son } : {})); son = id; }
+    if (target.place2 === 'sag') {
+      const list = createBlockOps(hb.parent_id, { type: 'column_list', placeInfo: { before: hb.id } });
+      const s1 = createBlockOps(list.id, { type: 'column', format: { column_ratio: 1 } });
+      const s2 = createBlockOps(list.id, { type: 'column', format: { column_ratio: 1 } });
+      ops.push(...list.ops, ...s1.ops, ...s2.ops, ...moveOps(hb.id, s1.id));
+      let lastItem = null;
+      for (const id of ids) { ops.push(...moveOps(id, s2.id, 'block', lastItem ? { after: lastItem } : {})); lastItem = id; }
     } else {
-      let konum = hedef.yer === 'ust' ? { before: hb.id } : { after: hb.id };
+      let position = target.place2 === 'ust' ? { before: hb.id } : { after: hb.id };
       for (const id of ids) {
         if (id === hb.id) continue;
-        ops.push(...tasimaOps(id, hb.parent_id, hb.parent_table || 'block', konum));
-        konum = { after: id };
+        ops.push(...moveOps(id, hb.parent_id, hb.parent_table || 'block', position));
+        position = { after: id };
       }
     }
     await tx(ops);
-    this.ciz();
-    this.sec(ids);
+    this.drawAll();
+    this.choice(ids);
   }
 
-  surukleBitti() { this.gostergeGizle(); this.surukle = null; }
+  dragEnd() { this.dashboardHide(); this.surukle = null; }
 }
 
-function x_kapali(kap, id) {
-  const el = kap.querySelector(`.blok[data-id="${CSS.escape(id)}"]`);
-  return !el || !!el.closest('.cocuklar[hidden]');
+function x_closed(holder, id) {
+  const el = holder.querySelector(`.block[data-id="${CSS.escape(id)}"]`);
+  return !el || !!el.closest('.children[hidden]');
 }

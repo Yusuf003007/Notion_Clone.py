@@ -1,141 +1,141 @@
-// Sunucu ile konusma katmani.
-// Tum yazmalar /api/transaction'a "operations" dizisi olarak gider.
-// Bloklar istemcide tek bir depoda (B) tutulur; ekranlar buradan cizilir.
+// Server communication layer.
+// All writes go to /api/transaction as an "operations" array.
+// Blocks are kept in one client-side store (B); screens are drawn from it.
 
-export const durum = {
+export const appState = {
   spaceId: null,
   space: null,
-  sayfalar: new Map(),   // id -> {baslik, ikon}  (bahsetme ve iliski etiketleri icin)
+  pages: new Map(),   // id -> {title, icon}  (used for mention and relation labels)
 };
 
-export const B = Object.create(null);   // blok deposu: id -> blok
-export const olay = new EventTarget();
-export const yay = (ad, detay) => olay.dispatchEvent(new CustomEvent(ad, { detail: detay }));
+export const B = Object.create(null);   // block store: id -> block
+export const event = new EventTarget();
+export const emit = (label, detailView) => event.dispatchEvent(new CustomEvent(label, { detail: detailView }));
 
-// Cok kullanicili calisma: her sekmenin kendi kimligi, kullanicinin adi ve rengi
-export const ISTEMCI = sessionStorage.getItem('istemci') || (() => {
+// Multi-user work: each tab has its own identity, the user's name and color
+export const CLIENT_ID = sessionStorage.getItem('client') || (() => {
   const i = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()).replace(/[^A-Za-z0-9-]/g, '');
-  sessionStorage.setItem('istemci', i);
+  sessionStorage.setItem('client', i);
   return i;
 })();
-export const kullaniciAdi = () => localStorage.getItem('kullanici-adi') || 'Ben';
+export const userName = () => localStorage.getItem('user-name') || 'Me';
 
-// @kisi bahsetmeleri icin rehber. Kimlik: yerel pencere 'yerel-kullanici',
-// agdan baglanan 'ag:<ad>'. Sunucu ayni kurali kullanir, bildirim dogru kisiye duser.
-let kisiRehberi = new Map();
-export async function kisileriYukle() {
-  try { kisiRehberi = new Map((await istek('/kisiler')).map(k => [k.id, k])); } catch { }
-  return [...kisiRehberi.values()];
+// Directory for @person mentions. Identity: local window 'yerel-user',
+// network client 'ag:<name>'. The server uses the same rule so notifications reach the right person.
+let personDirectory = new Map();
+export async function loadPeople() {
+  try { personDirectory = new Map((await request('/people')).map(k => [k.id, k])); } catch { }
+  return [...personDirectory.values()];
 }
-export const kisiListesi = () => [...kisiRehberi.values()];
-export const kisiAdi = id => kisiRehberi.get(id)?.ad || (String(id).startsWith('ag:') ? String(id).slice(3) : kullaniciAdi());
-export const benimKimligim = () => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname) ? 'yerel-kullanici' : 'ag:' + kullaniciAdi();
+export const personList = () => [...personDirectory.values()];
+export const personName = id => personDirectory.get(id)?.name || (String(id).startsWith('ag:') ? String(id).slice(3) : userName());
+export const myIdentity = () => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname) ? 'yerel-user' : 'ag:' + userName();
 const KISI_RENKLERI = ['#e03e3e', '#d9730d', '#0f7b6c', '#0b6e99', '#6940a5', '#ad1a72', '#64473a', '#2f9e44'];
-export function kullaniciRengi(ad = kullaniciAdi()) {
-  const kayitli = localStorage.getItem('kullanici-renk');
-  if (kayitli && ad === kullaniciAdi()) return kayitli;
+export function userColor(label = userName()) {
+  const isSaved = localStorage.getItem('user-color');
+  if (isSaved && label === userName()) return isSaved;
   let x = 0;
-  for (const c of ad) x = (x * 31 + c.codePointAt(0)) >>> 0;
+  for (const c of label) x = (x * 31 + c.codePointAt(0)) >>> 0;
   return KISI_RENKLERI[x % KISI_RENKLERI.length];
 }
 
-export async function istek(yol, { method = 'GET', govde, form } = {}) {
-  const secenek = { method, headers: { 'X-Istemci': ISTEMCI, 'X-Kullanici-Adi': encodeURIComponent(kullaniciAdi()) } };
-  if (govde !== undefined) {
-    secenek.headers['Content-Type'] = 'application/json';
-    secenek.body = JSON.stringify(govde);
+export async function request(urlPath, { method = 'GET', body: pageBody, form } = {}) {
+  const option = { method, headers: { 'X-Client': CLIENT_ID, 'X-User-Name': encodeURIComponent(userName()) } };
+  if (pageBody !== undefined) {
+    option.headers['Content-Type'] = 'application/json';
+    option.body = JSON.stringify(pageBody);
   }
-  if (form) secenek.body = form;
-  const yanit = await fetch('/api' + yol, secenek);
-  let veri = null;
-  try { veri = await yanit.json(); } catch { /* bos govde */ }
-  if (!yanit.ok) throw new Error((veri && veri.hata) || yanit.statusText);
-  return veri;
+  if (form) option.body = form;
+  const response = await fetch('/api' + urlPath, option);
+  let data = null;
+  try { data = await response.json(); } catch { /* empty body */ }
+  if (!response.ok) throw new Error((data && data.error) || response.statusText);
+  return data;
 }
 
-export function yeniId() {
+export function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
     const r = Math.random() * 16 | 0;
     return (c === 'x' ? r : (r & 3 | 8)).toString(16);
   });
 }
-export const kisaId = () => Math.random().toString(36).slice(2, 6).replace(/[^a-z0-9]/g, 'x').padEnd(4, '0');
-export const simdi = () => Date.now();
+export const shortId = () => Math.random().toString(36).slice(2, 6).replace(/[^a-z0-9]/g, 'x').padEnd(4, '0');
+export const now = () => Date.now();
 
-// operation kuruculari
+// operation creators
 
-const ptr = (table, id) => ({ table, id, spaceId: durum.spaceId });
+const ptr = (table, id) => ({ table, id, spaceId: appState.spaceId });
 export const op = {
   set: (table, id, path, args) => ({ pointer: ptr(table, id), command: 'set', path, args }),
   update: (table, id, path, args) => ({ pointer: ptr(table, id), command: 'update', path, args }),
-  listAfter: (table, id, path, oge, after) =>
-    ({ pointer: ptr(table, id), command: 'listAfter', path, args: after ? { id: oge, after } : { id: oge } }),
-  listBefore: (table, id, path, oge, before) =>
-    ({ pointer: ptr(table, id), command: 'listBefore', path, args: before ? { id: oge, before } : { id: oge } }),
-  listRemove: (table, id, path, oge) =>
-    ({ pointer: ptr(table, id), command: 'listRemove', path, args: { id: oge } }),
+  listAfter: (table, id, path, item, after) =>
+    ({ pointer: ptr(table, id), command: 'listAfter', path, args: after ? { id: item, after } : { id: item } }),
+  listBefore: (table, id, path, item, before) =>
+    ({ pointer: ptr(table, id), command: 'listBefore', path, args: before ? { id: item, before } : { id: item } }),
+  listRemove: (table, id, path, item) =>
+    ({ pointer: ptr(table, id), command: 'listRemove', path, args: { id: item } }),
 };
 
-// transaction kuyrugu
+// transaction queue
 
-let zincir = Promise.resolve();
-const bekleyen = new Map();   // anahtar -> {zaman, op}
+let chain = Promise.resolve();
+const pendingList = new Map();   // key -> {time, op}
 
 export function tx(operations) {
   if (!operations.length) return Promise.resolve();
-  const is = zincir.then(() => istek('/transaction', { method: 'POST', govde: { operations } }));
-  zincir = is.catch(() => {});
-  is.then(() => yay('kaydedildi'), e => yay('hata', 'Kaydedilemedi: ' + e.message));
+  const is = chain.then(() => request('/transaction', { method: 'POST', body: { operations } }));
+  chain = is.catch(() => {});
+  is.then(() => emit('saved'), e => emit('error', 'Kaydedilemedi: ' + e.message));
   return is;
 }
 
-// Yazi yazarken her tusa bir transaction atmamak icin: ayni anahtar icin son op bekler.
-export function gecikmeli(anahtar, operation, ms = 400) {
-  const eski = bekleyen.get(anahtar);
-  if (eski) clearTimeout(eski.zaman);
-  const zaman = setTimeout(() => { bekleyen.delete(anahtar); tx([operation]); }, ms);
-  bekleyen.set(anahtar, { zaman, op: operation });
+// To avoid one transaction per keystroke, the last op for the same key waits.
+export function delayed(keyName, operation, ms = 400) {
+  const old = pendingList.get(keyName);
+  if (old) clearTimeout(old.time);
+  const timestamp = setTimeout(() => { pendingList.delete(keyName); tx([operation]); }, ms);
+  pendingList.set(keyName, { time: timestamp, op: operation });
 }
 
-// Bekleyen op'u iptal edip dondurur (ayni transaction'a katmak icin).
-export function bekleyeniAl(anahtar) {
-  const eski = bekleyen.get(anahtar);
-  if (!eski) return null;
-  clearTimeout(eski.zaman);
-  bekleyen.delete(anahtar);
-  return eski.op;
+// Cancels and returns the pending op (so it can be added to the same transaction).
+export function takePending(keyName) {
+  const old = pendingList.get(keyName);
+  if (!old) return null;
+  clearTimeout(old.time);
+  pendingList.delete(keyName);
+  return old.op;
 }
 
-export async function hepsiniGonder() {
-  const hepsi = [...bekleyen.values()];
-  bekleyen.clear();
-  hepsi.forEach(b => clearTimeout(b.zaman));
-  if (hepsi.length) tx(hepsi.map(b => b.op));
-  await zincir;
+export async function sendAll() {
+  const all = [...pendingList.values()];
+  pendingList.clear();
+  all.forEach(b => clearTimeout(b.time));
+  if (all.length) tx(all.map(b => b.op));
+  await chain;
 }
 
-// yardimcilar
+// helpers
 
-export function depola(bloklar) {
-  for (const [id, b] of Object.entries(bloklar || {})) B[id] = b;
+export function storeLocal(blocks) {
+  for (const [id, b] of Object.entries(blocks || {})) B[id] = b;
 }
 
-export function baslikMetni(b) {
+export function titleText(b) {
   const t = b && b.properties && b.properties.title;
   if (!Array.isArray(t)) return '';
   return t.map(p => (Array.isArray(p) && typeof p[0] === 'string') ? p[0] : '').join('');
 }
 
-export async function sayfaAdlariniYukle() {
-  const liste = await istek('/sayfalar');
-  for (const s of liste) durum.sayfalar.set(s.id, s);
-  return liste;
+export async function loadPageNames() {
+  const list = await request('/pages');
+  for (const s of list) appState.pages.set(s.id, s);
+  return list;
 }
 
-export function sayfaAdi(id) {
+export function pageName(id) {
   const b = B[id];
-  if (b) return { baslik: baslikMetni(b) || 'Adsız', ikon: b.format && b.format.page_icon };
-  const s = durum.sayfalar.get(id);
-  return s ? { baslik: s.baslik, ikon: s.ikon } : { baslik: 'Bilinmeyen sayfa', ikon: null };
+  if (b) return { title: titleText(b) || 'Untitled', icon: b.format && b.format.page_icon };
+  const s = appState.pages.get(id);
+  return s ? { title: s.title, icon: s.icon } : { title: 'Bilinmeyen page', icon: null };
 }

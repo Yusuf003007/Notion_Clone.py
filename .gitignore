@@ -11,14 +11,14 @@ dist/
 cikti/
 /*.spec
 
-# Calisma verisi: kullanici notlari ve pencere profili
+# Calisma verisi: user notlari ve pencere profili
 *.db
 *.db-wal
 *.db-shm
 *.sqlite
 *.sqlite3
 webview/
-calisiyor.json
+running.json
 pencere.json
 
 # Gizli bilgiler
