@@ -1,133 +1,133 @@
 # Potion
 
-Potion bir not, görev ve veritabanı uygulamasıdır. Sayfalar bloklardan oluşur, veritabanları tablo, pano, takvim ve zaman çizelgesi gibi görünümlerle düzenlenir. Arka uç tamamen Python ile yazıldı. Masaüstü uygulaması Windows ve macOS'ta çalışır.
+Potion is a note, task, and database application. Pages are made of blocks, and databases are organized with table, board, calendar, timeline, and other views. The backend is written entirely in Python. The desktop application runs on Windows and macOS.
 
-Manisa Celal Bayar Üniversitesi Python Programlama dersi projesidir.
+Potion is a project for the Python Programming course at Manisa Celal Bayar University.
 
-Sürüm: 1.0.0
+Version: 1.0.0
 
-## Özellikler
+## Features
 
-- Blok editörü: metin, başlıklar, listeler, yapılacaklar, kod, denklem, alıntı, bilgi kutusu, resim, video, dosya, yer imi, çizim, sekmeler, buton ve senkron blok.
-- Veritabanı görünümleri: tablo, pano, liste, galeri, takvim, zaman çizelgesi, akış, form, harita, grafik ve gösterge paneli.
-- Filtre, sıralama, gruplama, alt gruplama ve göreli tarih filtreleri.
-- Formül, ilişki, toplama, kişi, tarih, doğrulama, konum ve buton özellikleri.
-- Alt öğeler, zaman çizelgesinde bağımlılıklar, satır şablonları ve otomasyonlar.
-- Yerel ağda birlikte düzenleme, yorumlar, @bahsetme, hatırlatıcılar ve gelen kutusu.
-- Tam metin arama, arama filtreleri, sayfada bul ve değiştir.
-- Geri alma, yineleme ve sayfa geçmişinden eski bir sürüme dönme.
-- Markdown, CSV ve HTML içe aktarma. Markdown, HTML, CSV ve PDF dışa aktarma.
-- Sekmeler, grafik görünümü, odak modu, sayfa analizi, denetim kaydı, açık ve koyu tema.
+- **Block editor:** text, headings, lists, to-dos, code, equations, quotes, callouts, images, videos, files, bookmarks, drawings, tabs, buttons, and synced blocks.
+- **Database views:** table, board, list, gallery, calendar, timeline, feed, form, map, chart, and dashboard.
+- **Filtering and grouping:** filters, sorting, grouping, sub-grouping, and relative date filters.
+- **Properties:** formulas, relations, rollups, people, dates, verification, locations, and button properties.
+- **Planning:** sub-items, timeline dependencies, row templates, and automations.
+- **Collaboration on the local network:** shared editing, comments, @mentions, reminders, and an inbox.
+- **Search:** full-text search, search filters, and find and replace within a page.
+- **History:** undo, redo, and restoring an earlier version from page history.
+- **Import and export:** Markdown, CSV, and HTML import; Markdown, HTML, CSV, and PDF export.
+- **Other:** tabs, chart view, focus mode, page analytics, audit log, and light and dark themes.
 
-## İndirme
+## Download
 
-Hazır sürümler GitHub'daki Releases sayfasındadır.
+Ready-made builds are on the Releases page of the GitHub repository.
 
-| Sistem | Dosya |
+| System | File |
 |---|---|
-| Windows 10 ve 11, 64 bit | `Potion-1.0.0-windows-x64.exe` |
-| macOS 11 ve üstü, Apple Silicon | `Potion-1.0.0-macos-arm64.zip` |
+| Windows 10 and 11, 64-bit | `Potion-1.0.0-windows-x64.exe` |
+| macOS 11 and later, Apple Silicon | `Potion-1.0.0-macos-arm64.zip` |
 
-Windows'ta exe dosyasını çalıştırmak yeterlidir. Uygulama imzalı olmadığı için SmartScreen uyarı verebilir. Bu durumda Ek bilgi, ardından Yine de çalıştır seçilir. Pencere WebView2 kullanır. Windows 11'de hazır gelir, Windows 10'da çoğu bilgisayarda kuruludur.
+On Windows, run the exe file. Because the app is not signed, SmartScreen may show a warning. In that case, choose More info, then Run anyway. The window uses WebView2, which is included in Windows 11 and is installed on most Windows 10 computers.
 
-macOS'ta zip dosyası açılır ve Potion.app Uygulamalar klasörüne taşınır. Uygulama imzalı olmadığı için macOS ilk açılışı engeller. Sistem Ayarları içinde Gizlilik ve Güvenlik bölümündeki Yine de Aç düğmesiyle açılır. Intel işlemcili Mac'lerde uygulama kaynaktan derlenmelidir.
+On macOS, open the zip file and move Potion.app to the Applications folder. Because the app is not signed, macOS blocks the first launch. Open it with the Open Anyway button in System Settings under Privacy & Security. On Intel Macs, build the app from source.
 
-## Geliştirme
+## Development
 
-Python 3.13 gerekir.
+Python 3.13 is required.
 
 ```
-git clone <repo-adresi>
+git clone <repository-url>
 cd python_proje_potion
 python -m pip install -r requirements.txt
 ```
 
-| Komut | İş |
+| Command | Purpose |
 |---|---|
-| `calistir.bat` | Windows'ta masaüstü penceresini açar |
-| `bash calistir.sh` | macOS ve Linux'ta masaüstü penceresini açar |
-| `calistir.bat --tarayici` | Yalnız sunucuyu açar, uygulama tarayıcıdan kullanılır |
+| `calistir.bat` | Opens the desktop window on Windows |
+| `bash calistir.sh` | Opens the desktop window on macOS and Linux |
+| `calistir.bat --browser` | Runs only the server; the app is used from a browser |
 
-Geliştirirken gerçek notlara dokunmamak için `POTION_VERI` ortam değişkeniyle ayrı bir veri klasörü verilir:
+While developing, set the `POTION_VERI` environment variable to use a separate data folder so that your real notes are not touched:
 
 ```
 set POTION_VERI=%TEMP%\potion-test
 export POTION_VERI=/tmp/potion-test
 ```
 
-İlk satır Windows, ikinci satır macOS ve Linux içindir.
+The first line is for Windows; the second is for macOS and Linux.
 
-`python paketleme/duman_testi.py` uygulamayı boş bir geçici veriyle açar ve temel uçların cevap verdiğini denetler. Derlenmiş dosyayı denemek için yolu argüman olarak verilir: `python paketleme/duman_testi.py dist/Potion.exe`
+`python paketleme/duman_testi.py` (smoke test) starts the app with empty temporary data and checks that the main endpoints respond. To test a built file, pass its path as an argument: `python paketleme/duman_testi.py dist/Potion.exe`
 
-## Derleme
+## Building
 
 ```
 python -m pip install -r requirements-derleme.txt
 ```
 
-| Sistem | Komut | Çıktı |
+| System | Command | Output |
 |---|---|---|
 | Windows | `derle.bat` | `dist\Potion.exe` |
 | macOS | `bash derle.sh` | `dist/Potion.app` |
 
-PyInstaller yalnızca üzerinde çalıştığı işletim sistemi için derler. Windows dosyası Windows'ta, macOS dosyası macOS'ta üretilir.
+PyInstaller builds only for the operating system it runs on. The Windows file is produced on Windows, and the macOS file on macOS.
 
-### GitHub üzerinden sürüm çıkarma
+### Releasing from GitHub
 
-`v` ile başlayan bir etiket gönderildiğinde `.github/workflows/derle.yml` iş akışı Windows ve macOS'ta derler, iki sistemde de duman testini çalıştırır ve dosyaları Releases sayfasına yükler.
+When a tag starting with `v` is pushed, the workflow in `.github/workflows/derle.yml` builds for Windows and macOS, runs the smoke test on both, and uploads the files to the Releases page.
 
 ```
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-Etiket, `app/__init__.py` içindeki `__version__` ile aynı sürümü göstermelidir. İş akışı Actions sekmesinden elle de başlatılabilir. O zaman dosyalar Releases'e değil, iş akışının çıktılarına eklenir.
+The tag must match `__version__` in `app/__init__.py`. The workflow can also be started by hand from the Actions tab. In that case, the files are added to the workflow outputs instead of Releases.
 
-## Proje yapısı
+## Project Structure
 
 ```
-app/              uygulama
-  main.py         masaüstü kabuğu, sunucuyu ve pencereyi açar
-  api.py          Flask REST uçları
-  db.py           SQLite şeması, bağlantı ve arama dizini
-  ops.py          operation ve transaction motoru, geri alma
-  sorgu.py        filtre, sıralama ve gruplama
-  formul.py       formül dili
-  canli.py        gerçek zamanlı ortak çalışma
-  bildirim.py     bildirimler ve hatırlatıcılar
-  otomasyon.py    veritabanı otomasyonları
-  sablon.py       satır şablonları
-  surum.py        sayfa geçmişi
-  onizleme.py     yer imi önizlemesi
-  masaustu.py     işletim sistemi entegrasyonu
-  tohum.py        ilk açılıştaki örnek içerik
-  web/            arayüz: HTML, CSS ve JavaScript
-paketleme/        PyInstaller tanımı, macOS simgesi ve duman testi
-.github/          GitHub Actions derleme iş akışı
-baslat.py         derlenmiş uygulamanın giriş noktası
+app/                  application
+  main.py             desktop shell; starts the server and the window
+  api.py              Flask REST endpoints
+  db.py               SQLite schema, connections, and search index
+  ops.py              operation and transaction engine, undo
+  queries.py          filtering, sorting, and grouping
+  formula.py          formula language
+  realtime.py         real-time shared workspace
+  notifications.py    notifications and reminders
+  automation.py       database automations
+  templates.py        row templates
+  history.py          page history
+  preview.py          bookmark previews
+  desktop.py          operating system integration
+  seed.py             example content on first launch
+  web/                user interface: HTML, CSS, and JavaScript
+paketleme/            PyInstaller spec, macOS icon, and smoke test
+.github/workflows/    GitHub Actions build workflow
+start.py              entry point for the built application
 ```
 
-## Veri
+## Data
 
-| Sistem | Konum |
+| System | Location |
 |---|---|
 | Windows | `%APPDATA%\Potion\potion.db` |
 | macOS | `~/Library/Application Support/Potion/potion.db` |
 | Linux | `~/.local/share/Potion/potion.db` |
 
-Veritabanı SQLite'tır. WAL kipi ve FTS5 tam metin arama kullanılır. Uygulamanın önceki adıyla Windows'ta `%APPDATA%\PythonNotion` altında tutulan veri ilk açılışta yeni klasöre kopyalanır. Eski klasör yedek olarak yerinde kalır.
+The database is SQLite. It uses WAL mode and FTS5 for full-text search. Data stored under the app's previous name (`%APPDATA%\PythonNotion` on Windows) is copied to the new folder on first launch. The old folder is kept in place as a backup.
 
-## Mimari
+## Architecture
 
-Arayüz bir pywebview penceresinde çalışır. Pencere Windows'ta WebView2, macOS'ta WebKit kullanır ve yalnızca 127.0.0.1 üzerinde dinleyen yerel bir Flask sunucusuyla konuşur. Sunucuyu waitress çalıştırır.
+The interface runs in a pywebview window. The window uses WebView2 on Windows and WebKit on macOS, and talks to a local Flask server that listens only on 127.0.0.1. The server runs on waitress.
 
-İstemci satırları doğrudan güncellemez. Her değişiklik `POST /api/transaction` ucuna bir operations dizisi olarak gönderilir:
+The client never updates rows directly. Every change is sent to the `POST /api/transaction` endpoint as a list of operations:
 
 ```json
 {"operations": [
   {"pointer": {"table": "block", "id": "...", "spaceId": "..."},
-   "command": "set", "path": ["properties", "title"], "args": [["merhaba"]]}
+   "command": "set", "path": ["properties", "title"], "args": [["hello"]]}
 ]}
 ```
 
-Komutlar `set`, `update`, `listAfter`, `listBefore` ve `listRemove`'dur. Dizinin tamamı tek bir SQLite transaction'ında uygulanır, bir hata olursa hiçbiri yazılmaz. Her transaction tersiyle birlikte `transaction_log` tablosuna kaydedilir. Geri alma ve sayfa geçmişi bu kayıttan çalışır. `path` alanının ilk elemanı `app/ops.py` içindeki `IZINLI_KOLONLAR` beyaz listesinden geçer, böylece istemci izin verilmeyen bir kolona yazamaz.
+The commands are `set`, `update`, `listAfter`, `listBefore`, and `listRemove`. The whole list is applied in a single SQLite transaction; if one operation fails, none of them are written. Each transaction is stored in the `transaction_log` table together with its inverse. Undo and page history are built from this log. The first element of `path` is checked against the `IZINLI_KOLONLAR` allow-list in `app/ops.py`, so the client cannot write to a column that is not allowed.

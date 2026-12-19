@@ -1,9 +1,9 @@
-"""Uygulamayi sunucu kipinde (--tarayici) baslatir ve temel uclarin cevap verdigini denetler.
+"""Starts the app in server mode (--browser) and checks that the main endpoints respond.
 
-Kaynaktan:        python paketleme/duman_testi.py
-Derlenmis dosya:  python paketleme/duman_testi.py dist/Potion.exe
+From source:        python paketleme/duman_testi.py
+Built file:         python paketleme/duman_testi.py dist/Potion.exe
                   python paketleme/duman_testi.py dist/Potion.app/Contents/MacOS/Potion
-Veri her calismada bos bir gecici klasore yazilir; gercek notlara dokunulmaz.
+Data is written to a new empty temporary folder on each run; your real notes are never touched.
 """
 import json
 import os
@@ -14,74 +14,74 @@ import tempfile
 import time
 import urllib.request
 
-KOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def bos_port() -> int:
+def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
-def getir(adres: str) -> tuple[int, bytes]:
-    with urllib.request.urlopen(adres, timeout=10) as y:
+def fetch(address: str) -> tuple[int, bytes]:
+    with urllib.request.urlopen(address, timeout=10) as y:
         return y.status, y.read()
 
 
-def kapat(surec: subprocess.Popen) -> None:
+def close(process: subprocess.Popen) -> None:
     try:
         import psutil
-        for cocuk in psutil.Process(surec.pid).children(recursive=True):
-            cocuk.kill()
+        for child in psutil.Process(process.pid).children(recursive=True):
+            child.kill()
     except Exception:
         pass
-    surec.kill()
-    surec.wait(timeout=10)
+    process.kill()
+    process.wait(timeout=10)
 
 
 def main() -> int:
-    port = bos_port()
-    komut = ([os.path.abspath(sys.argv[1])] if len(sys.argv) > 1 else [sys.executable, "-m", "app.main"])
-    komut += ["--tarayici", "--port", str(port)]
-    with tempfile.TemporaryDirectory() as veri:
-        ortam = dict(os.environ, POTION_VERI=veri, PYTHONIOENCODING="utf-8")
-        surec = subprocess.Popen(komut, cwd=KOK, env=ortam, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        taban = f"http://127.0.0.1:{port}"
+    port = free_port()
+    command = ([os.path.abspath(sys.argv[1])] if len(sys.argv) > 1 else [sys.executable, "-m", "app.main"])
+    command += ["--browser", "--port", str(port)]
+    with tempfile.TemporaryDirectory() as data:
+        env_scope = dict(os.environ, POTION_VERI=data, PYTHONIOENCODING="utf-8")
+        process = subprocess.Popen(command, cwd=ROOT, env=env_scope, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        base = f"http://127.0.0.1:{port}"
         try:
             for _ in range(120):
-                if surec.poll() is not None:
-                    print(surec.stderr.read().decode("utf-8", "replace"), file=sys.stderr)
-                    print("HATA: uygulama erken kapandi", file=sys.stderr)
+                if process.poll() is not None:
+                    print(process.stderr.read().decode("utf-8", "replace"), file=sys.stderr)
+                    print("ERROR: application closed early", file=sys.stderr)
                     return 1
                 try:
-                    getir(taban + "/api/durum")
+                    fetch(base + "/api/status")
                     break
                 except OSError:
                     time.sleep(0.5)
             else:
-                print("HATA: sunucu 60 sn icinde acilmadi", file=sys.stderr)
+                print("ERROR: server did not start within 60 s", file=sys.stderr)
                 return 1
 
-            durum = json.loads(getir(taban + "/api/durum")[1])
-            alanlar = json.loads(getir(taban + "/api/space")[1])
-            tanilama = json.loads(getir(taban + "/api/tanilama")[1])
-            sayfa = getir(taban + "/")[1].decode("utf-8")
-            denetimler = {
-                "surum": bool(durum.get("surum")),
-                "fts5": bool(durum.get("fts5")),
-                "calisma alani": len(alanlar) > 0,
-                "tanilama": tanilama.get("surum") == durum.get("surum"),
-                "arayuz": "<title>Potion</title>" in sayfa,
+            state = json.loads(fetch(base + "/api/status")[1])
+            fields = json.loads(fetch(base + "/api/space")[1])
+            diagnostics = json.loads(fetch(base + "/api/diagnostics")[1])
+            page = fetch(base + "/")[1].decode("utf-8")
+            audit_entries = {
+                "version": bool(state.get("version")),
+                "fts5": bool(state.get("fts5")),
+                "workspace": len(fields) > 0,
+                "diagnostics": diagnostics.get("version") == state.get("version"),
+                "arayuz": "<title>Potion</title>" in page,
             }
-            for yol in ("/style.css", "/js/app.js", "/js/editor.js", "/js/veritabani.js", "/ikon.png"):
-                denetimler[yol] = getir(taban + yol)[0] == 200
+            for path_value in ("/style.css", "/js/app.js", "/js/editor.js", "/js/database.js", "/icon.png"):
+                audit_entries[path_value] = fetch(base + path_value)[0] == 200
         finally:
-            kapat(surec)
+            close(process)
 
-    for ad, tamam in denetimler.items():
-        print(f"{'tamam' if tamam else 'HATA '}  {ad}")
-    print(f"Potion {durum.get('surum')} · SQLite {durum.get('sqlite')} · {tanilama.get('isletim')}")
-    return 0 if all(denetimler.values()) else 1
+    for ad, done in audit_entries.items():
+        print(f"{'done' if done else 'FAIL '}  {ad}")
+    print(f"Potion {state.get('version')} · SQLite {state.get('sqlite')} · {diagnostics.get('isletim')}")
+    return 0 if all(audit_entries.values()) else 1
 
 
 if __name__ == "__main__":

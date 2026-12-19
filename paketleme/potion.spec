@@ -1,5 +1,5 @@
 # PyInstaller tanimi. Windows'ta tek dosyalik Potion.exe, macOS'ta Potion.app uretir.
-# Proje kokunden calistirilir: python -m PyInstaller --noconfirm --clean paketleme/potion.spec
+# Run from the project root: python -m PyInstaller --noconfirm --clean paketleme/potion.spec
 import os
 import re
 import sys
@@ -13,7 +13,7 @@ with open(os.path.join(APP, "__init__.py"), encoding="utf-8") as f:
 moduller = sorted(f"app.{ad[:-3]}" for ad in os.listdir(APP) if ad.endswith(".py") and ad != "__init__.py")
 
 a = Analysis(
-    [os.path.join(KOK, "baslat.py")],
+    [os.path.join(KOK, "start.py")],
     pathex=[KOK],
     datas=[(os.path.join(APP, "web"), os.path.join("app", "web"))],
     hiddenimports=moduller + ["waitress", "psutil"],
@@ -40,12 +40,12 @@ if sys.platform == "darwin":
         },
     )
 else:
-    surum_dosyasi = None
+    version_file = None
     if sys.platform == "win32":
         from PyInstaller.utils.win32.versioninfo import (
             FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo)
         dortlu = tuple(int(x) for x in (SURUM.split(".") + ["0", "0", "0"])[:4])
-        bilgi = VSVersionInfo(
+        info = VSVersionInfo(
             ffi=FixedFileInfo(filevers=dortlu, prodvers=dortlu),
             kids=[
                 StringFileInfo([StringTable("041F04B0", [
@@ -60,14 +60,14 @@ else:
             ],
         )
         os.makedirs(workpath, exist_ok=True)
-        surum_dosyasi = os.path.join(workpath, "surum_bilgisi.txt")
-        with open(surum_dosyasi, "w", encoding="utf-8") as f:
-            f.write(str(bilgi))
+        version_file = os.path.join(workpath, "version_info.txt")
+        with open(version_file, "w", encoding="utf-8") as f:
+            f.write(str(info))
     exe = EXE(
         pyz, a.scripts, a.binaries, a.datas, [],
         name="Potion",
         console=False,
         upx=False,
-        icon=os.path.join(APP, "web", "ikon.ico") if sys.platform == "win32" else None,
-        version=surum_dosyasi,
+        icon=os.path.join(APP, "web", "icon.ico") if sys.platform == "win32" else None,
+        version=version_file,
     )

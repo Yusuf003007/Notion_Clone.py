@@ -1,7 +1,7 @@
-"""SQLite katmani: sema, baglanti ayarlari ve tam metin arama dizini.
+"""SQLite layer: schema, connection settings, and full-text search index.
 
-Baglantilar WAL kipinde, synchronous = NORMAL ve 1000 sayfalik otomatik checkpoint ile acilir.
-Tam metin arama FTS5 ile yapilir.
+Connections use WAL mode, synchronous = NORMAL, and an automatic checkpoint every 1000 pages.
+Full-text search is implemented using FTS5.
 """
 import json
 import os
@@ -11,10 +11,10 @@ import sys
 import time
 import uuid
 
-SEMA_SURUMU = 2
+SCHEMA_VERSION = 2
 
-# desteklenen blok tipleri
-BLOK_TIPLERI = [
+# supported block types
+BLOCK_TYPES = [
     "text", "heading1", "heading2", "heading3", "heading4", "drawing", "alias",
     "bulleted_list", "numbered_list", "todo", "toggle",
     "quote", "callout", "code", "divider", "equation",
@@ -24,19 +24,19 @@ BLOK_TIPLERI = [
     "page", "collection_view", "collection_view_page",
 ]
 
-# collection_property_schema.property_schema icindeki "type" degerleri
-PROPERTY_TIPLERI = [
+# "type" values in collection_property_schema.property_schema
+PROPERTY_TYPES = [
     "title", "text", "number", "select", "multi_select", "status",
     "date", "person", "file", "checkbox", "url", "email", "phone",
     "formula", "relation", "rollup",
     "created_time", "created_by", "last_edited_time", "last_edited_by",
 ]
 
-GORUNUM_TIPLERI = ["table", "board", "list", "gallery", "calendar", "timeline"]
+VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline"]
 
 
-def _veri_koku() -> str:
-    """Isletim sisteminin uygulama verisi klasoru."""
+def _data_root() -> str:
+    """Application data directory for the current operating system."""
     if sys.platform == "win32":
         return os.environ.get("APPDATA") or os.path.expanduser("~")
     if sys.platform == "darwin":
@@ -44,105 +44,105 @@ def _veri_koku() -> str:
     return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 
 
-def veri_yolu() -> str:
-    """Veritabani dosyasinin yolu. POTION_VERI ortam degiskeni test icin ayri bir klasor verir."""
-    test_klasoru = os.environ.get("POTION_VERI")
-    if test_klasoru:
-        os.makedirs(test_klasoru, exist_ok=True)
-        return os.path.join(test_klasoru, "potion.db")
-    kok = _veri_koku()
-    klasor = os.path.join(kok, "Potion")
-    yol = os.path.join(klasor, "potion.db")
-    eski = os.path.join(kok, "PythonNotion")
-    if not os.path.exists(yol) and os.path.exists(os.path.join(eski, "notion.db")):
+def data_path() -> str:
+    """Path to the database file. The POTION_VERI environment variable sets a separate directory for tests."""
+    test_folder = os.environ.get("POTION_VERI")
+    if test_folder:
+        os.makedirs(test_folder, exist_ok=True)
+        return os.path.join(test_folder, "potion.db")
+    root = _data_root()
+    folder = os.path.join(root, "Potion")
+    path_value = os.path.join(folder, "potion.db")
+    old = os.path.join(root, "PythonNotion")
+    if not os.path.exists(path_value) and os.path.exists(os.path.join(old, "notion.db")):
         try:
-            _eski_veriyi_kopyala(eski, klasor, yol)
+            _copy_old_data(old, folder, path_value)
         except (OSError, sqlite3.Error):
-            return os.path.join(eski, "notion.db")
-    os.makedirs(klasor, exist_ok=True)
-    return yol
+            return os.path.join(old, "notion.db")
+    os.makedirs(folder, exist_ok=True)
+    return path_value
 
 
-def _eski_veriyi_kopyala(eski: str, yeni: str, yol: str) -> None:
-    """Uygulamanin eski adiyla (PythonNotion) tutulan veriyi yeni klasore kopyalar.
-    Veritabani SQLite yedekleme API'siyle kopyalanir. Eski klasor yedek olarak yerinde kalir."""
-    os.makedirs(yeni, exist_ok=True)
-    gecici = yol + ".kopya"
-    kaynak = sqlite3.connect(os.path.join(eski, "notion.db"))
+def _copy_old_data(old: str, new: str, path_value: str) -> None:
+    """Copies data stored under the application's old name (PythonNotion) to the new directory.
+    The database is copied with the SQLite backup API. The old folder stays in place as a backup."""
+    os.makedirs(new, exist_ok=True)
+    temp = path_value + ".copy"
+    source = sqlite3.connect(os.path.join(old, "notion.db"))
     try:
-        hedef = sqlite3.connect(gecici)
+        target = sqlite3.connect(temp)
         try:
-            kaynak.backup(hedef)
-            _varsayilan_adlari_guncelle(hedef)
-            hedef.commit()
+            source.backup(target)
+            _update_default_names(target)
+            target.commit()
         finally:
-            hedef.close()
+            target.close()
     finally:
-        kaynak.close()
-    for ad in os.listdir(eski):
-        if ad.startswith("notion.db") or ad == "calisiyor.json":
+        source.close()
+    for ad in os.listdir(old):
+        if ad.startswith("notion.db") or ad == "running.json":
             continue
-        a, b = os.path.join(eski, ad), os.path.join(yeni, ad)
+        a, b = os.path.join(old, ad), os.path.join(new, ad)
         if os.path.exists(b):
             continue
         try:
             if os.path.isdir(a):
-                shutil.copytree(a, b + ".kopya")
-                os.replace(b + ".kopya", b)
+                shutil.copytree(a, b + ".copy")
+                os.replace(b + ".copy", b)
             else:
                 shutil.copy2(a, b)
         except OSError:
-            shutil.rmtree(b + ".kopya", ignore_errors=True)
-    os.replace(gecici, yol)
+            shutil.rmtree(b + ".copy", ignore_errors=True)
+    os.replace(temp, path_value)
 
 
-_ESKI_ALAN_ADLARI = {"Grup 3 Calisma Alani": "Çalışma Alanım", "Grup 3 Çalışma Alanı": "Çalışma Alanım"}
-_YENI_TANITIM = ("Not, görev ve veritabanı uygulaması. Backend tamamen Python: Flask + sqlite3. "
-                 "Masaüstü penceresi pywebview, paketleme PyInstaller.")
-_ESKI_BLOK_METINLERI = {
-    "Grup 3 — Baslangic": "Potion'a hoş geldin",
-    "Grup 3 — Başlangıç": "Potion'a hoş geldin",
+_OLD_FIELD_NAMES = {"Grup 3 Calisma Alani": "My Workspace", "Grup 3 Workspace Alanı": "My Workspace"}
+_NEW_INTRO = ("An application for notes, tasks, and databases. The backend is entirely Python: Flask + sqlite3. "
+                 "The desktop window uses pywebview, and packaging is handled by PyInstaller.")
+_OLD_BLOCK_TEXTS = {
+    "Grup 3 — Baslangic": "Welcome to Potion",
+    "Grup 3 — Başlangıç": "Welcome to Potion",
     "Notion klonu. Backend tamamen Python: Flask + sqlite3. Masaustu penceresi pywebview, paketleme PyInstaller.":
-        _YENI_TANITIM,
-    "Notion klonu. Backend tamamen Python: Flask + sqlite3. Masaüstü penceresi pywebview, paketleme PyInstaller.":
-        _YENI_TANITIM,
+        _NEW_INTRO,
+    "Notion klonu. Backend tamamen Python: Flask + sqlite3. Desktop penceresi pywebview, paketleme PyInstaller.":
+        _NEW_INTRO,
 }
 
 
-def _varsayilan_adlari_guncelle(conn: sqlite3.Connection) -> None:
-    """Eski adla gelen varsayilan icerigi (calisma alani adi, karsilama sayfasi) yeni adla degistirir.
-    Yalnizca metni varsayilanla birebir ayni kalmis kayitlara dokunur; arama dizini acilista yeniden kurulur."""
-    for eski, yeni in _ESKI_ALAN_ADLARI.items():
-        conn.execute("UPDATE space SET name = ? WHERE name = ?", (yeni, eski))
-    for blok_id, ozellikler in conn.execute("SELECT id, properties FROM block").fetchall():
+def _update_default_names(conn: sqlite3.Connection) -> None:
+    """Updates default content from the old name (workspace name and welcome page) to the new name.
+    Only records whose text exactly matches the original default are changed; the search index is rebuilt at startup."""
+    for old, new in _OLD_FIELD_NAMES.items():
+        conn.execute("UPDATE space SET name = ? WHERE name = ?", (new, old))
+    for block_id, properties in conn.execute("SELECT id, properties FROM block").fetchall():
         try:
-            p = json.loads(ozellikler or "{}")
+            p = json.loads(properties or "{}")
         except ValueError:
             continue
-        baslik = p.get("title") if isinstance(p, dict) else None
-        if (isinstance(baslik, list) and len(baslik) == 1 and isinstance(baslik[0], list)
-                and len(baslik[0]) == 1 and baslik[0][0] in _ESKI_BLOK_METINLERI):
-            p["title"] = [[_ESKI_BLOK_METINLERI[baslik[0][0]]]]
+        title = p.get("title") if isinstance(p, dict) else None
+        if (isinstance(title, list) and len(title) == 1 and isinstance(title[0], list)
+                and len(title[0]) == 1 and title[0][0] in _OLD_BLOCK_TEXTS):
+            p["title"] = [[_OLD_BLOCK_TEXTS[title[0][0]]]]
             conn.execute("UPDATE block SET properties = ? WHERE id = ?",
-                         (json.dumps(p, ensure_ascii=False), blok_id))
-    conn.execute("DELETE FROM key_value_store WHERE key = 'fts_surumu'")
+                         (json.dumps(p, ensure_ascii=False), block_id))
+    conn.execute("DELETE FROM key_value_store WHERE key = 'fts_version'")
 
 
-def yeni_id() -> str:
+def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def kisa_id() -> str:
-    """Ozellikler icin 4 karakterlik kisa anahtar uretir."""
+def short_id() -> str:
+    """Generates a 4-character short key for properties."""
     return uuid.uuid4().hex[:4]
 
 
-def simdi() -> int:
+def now() -> int:
     return int(time.time() * 1000)
 
 
-def baglan(yol: str | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(yol or veri_yolu(), check_same_thread=False)
+def connect(path_value: str | None = None) -> sqlite3.Connection:
+    conn = sqlite3.connect(path_value or data_path(), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
@@ -152,7 +152,7 @@ def baglan(yol: str | None = None) -> sqlite3.Connection:
     return conn
 
 
-SEMA = """
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS space (
     id               TEXT PRIMARY KEY,
     name             TEXT NOT NULL,
@@ -197,10 +197,10 @@ CREATE TABLE IF NOT EXISTS transaction_log (
     space_id    TEXT NOT NULL,
     user_id     TEXT,
     operations  TEXT NOT NULL,
-    geri_alma   TEXT,
+    undo_ops    TEXT,
     timestamp   INTEGER NOT NULL,
     is_undo     INTEGER NOT NULL DEFAULT 0,
-    aciklama    TEXT
+    description    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tx_space ON transaction_log(space_id, timestamp DESC);
 
@@ -288,9 +288,9 @@ CREATE TABLE IF NOT EXISTS page_view_log (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     block_id  TEXT NOT NULL,
     user_id   TEXT NOT NULL,
-    zaman     INTEGER NOT NULL
+    time      INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_pvl_blok ON page_view_log(block_id, zaman);
+CREATE INDEX IF NOT EXISTS idx_pvl_blok ON page_view_log(block_id, time);
 
 CREATE TABLE IF NOT EXISTS page_visit (
     id            TEXT PRIMARY KEY,
@@ -356,88 +356,90 @@ CREATE TABLE IF NOT EXISTS key_value_store (
     value TEXT
 );
 
--- gosterilmis hatirlaticilar (ayni hatirlatici iki kez bildirilmesin)
+-- Displayed reminders (prevent the same reminder from being notified twice)
 CREATE TABLE IF NOT EXISTS reminder_log (
-    anahtar       TEXT PRIMARY KEY,
+    keyword       TEXT PRIMARY KEY,
     created_time  INTEGER NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS block_fts USING fts5(
     block_id UNINDEXED,
     space_id UNINDEXED,
-    metin,
+    text,
     tokenize = 'unicode61 remove_diacritics 2'
 );
 """
 
 
-def kur(conn: sqlite3.Connection) -> None:
-    conn.executescript(SEMA)
+def setup(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    from . import migrations
+    migrations.run(conn)
     conn.execute(
         "INSERT OR REPLACE INTO key_value_store(key, value) VALUES(?, ?)",
-        ("sema_surumu", str(SEMA_SURUMU)),
+        ("schema_version", str(SCHEMA_VERSION)),
     )
     conn.commit()
 
 
-FTS_SURUMU = "2"   # duz_metin degisince artirilir; acilista dizin bir kez bastan kurulur
+FTS_VERSION = "2"   # Incremented when plain text changes; the index is rebuilt once at startup.
 
 
-def fts_onar(conn: sqlite3.Connection) -> int:
-    """Arama dizini eski bir duz_metin surumuyle kurulduysa (ya da hic kurulmadiysa) bastan kurar.
-    Kac blogun dizinlendigini doner; dizin guncelse 0."""
+def fts_repair(conn: sqlite3.Connection) -> int:
+    """Rebuilds the search index if it was built with an old plain-text version (or never built).
+    Returns how many blocks were indexed; 0 if the index is up to date."""
     try:
-        r = conn.execute("SELECT value FROM key_value_store WHERE key = 'fts_surumu'").fetchone()
-        if r and r[0] == FTS_SURUMU:
+        r = conn.execute("SELECT value FROM key_value_store WHERE key = 'fts_version'").fetchone()
+        if r and r[0] == FTS_VERSION:
             return 0
         conn.execute("DELETE FROM block_fts")
     except sqlite3.Error:
         return 0
-    idler = [r[0] for r in conn.execute(
+    ids_list = [r[0] for r in conn.execute(
         "SELECT id FROM block WHERE alive = 1 AND moved_to_trash = 0 AND properties != '{}'").fetchall()]
-    for i in idler:
-        fts_guncelle(conn, i)
-    conn.execute("INSERT OR REPLACE INTO key_value_store(key, value) VALUES('fts_surumu', ?)", (FTS_SURUMU,))
+    for i in ids_list:
+        fts_update(conn, i)
+    conn.execute("INSERT OR REPLACE INTO key_value_store(key, value) VALUES('fts_version', ?)", (FTS_VERSION,))
     conn.commit()
-    return len(idler)
+    return len(ids_list)
 
 
-def fts_guncelle(conn: sqlite3.Connection, block_id: str) -> None:
-    satir = conn.execute(
+def fts_update(conn: sqlite3.Connection, block_id: str) -> None:
+    row = conn.execute(
         "SELECT space_id, properties FROM block"
         " WHERE id = ? AND alive = 1 AND moved_to_trash = 0",
         (block_id,),
     ).fetchone()
     conn.execute("DELETE FROM block_fts WHERE block_id = ?", (block_id,))
-    if satir is None:
+    if row is None:
         return
-    metin = duz_metin(satir["properties"])
-    if metin:
+    text = plain_text(row["properties"])
+    if text:
         conn.execute(
-            "INSERT INTO block_fts(block_id, space_id, metin) VALUES(?, ?, ?)",
-            (block_id, satir["space_id"], metin),
+            "INSERT INTO block_fts(block_id, space_id, text) VALUES(?, ?, ?)",
+            (block_id, row["space_id"], text),
         )
 
 
-def duz_metin(properties_json: str) -> str:
-    """Rich-text bicimi: {"title": [["merhaba", [["b"]]], ["dunya"]]}
-    Her ozelligin parcalarindan yalnizca metni (parcanin ilk elemani) toplar; bicim
-    isaretleri ve bahsetme yer tutucusu (‣) atlanir."""
+def plain_text(properties_json: str) -> str:
+    """Rich-text format: {"title": [["hello", [["b"]]], ["world"]]}
+    Collects only the text (the first element of each fragment) from every property;
+    formatting markers and the mention placeholder (‣) are skipped."""
     try:
-        veri = json.loads(properties_json or "{}")
+        data = json.loads(properties_json or "{}")
     except (ValueError, TypeError):
         return ""
-    parcalar: list[str] = []
-    for deger in (veri.values() if isinstance(veri, dict) else []):
-        if isinstance(deger, str):
-            parcalar.append(deger)
+    chunks: list[str] = []
+    for raw_value in (data.values() if isinstance(data, dict) else []):
+        if isinstance(raw_value, str):
+            chunks.append(raw_value)
             continue
-        if not isinstance(deger, list):
+        if not isinstance(raw_value, list):
             continue
-        for parca in deger:
-            if isinstance(parca, list) and parca and isinstance(parca[0], str):
-                if parca[0] != "‣":
-                    parcalar.append(parca[0])
-            elif isinstance(parca, str):
-                parcalar.append(parca)
-    return " ".join(p for p in parcalar if p.strip())
+        for part in raw_value:
+            if isinstance(part, list) and part and isinstance(part[0], str):
+                if part[0] != "‣":
+                    chunks.append(part[0])
+            elif isinstance(part, str):
+                chunks.append(part)
+    return " ".join(p for p in chunks if p.strip())

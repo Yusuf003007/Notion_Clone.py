@@ -1,4 +1,4 @@
-"""Flask REST katmani. Tum yazma islemleri /api/transaction uzerinden gider."""
+"""Flask REST layer. All write operations go through /api/transaction."""
 import hmac
 import io
 import json
@@ -14,7 +14,7 @@ from urllib.parse import unquote
 from flask import (Blueprint, Flask, Response, abort, current_app, g, jsonify, redirect, request,
                    send_from_directory)
 
-from . import __version__, bildirim, canli, db, formul, masaustu, onizleme, ops, otomasyon, sablon, sorgu, surum
+from . import __version__, notifications as notification, realtime as live, db, formula, desktop, preview, ops, automation, templates as template, queries as query, history as version
 
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -22,31 +22,31 @@ mimetypes.add_type("text/css", ".css")
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 api = Blueprint("api", __name__, url_prefix="/api")
 
-KULLANICI = "yerel-kullanici"
+USER = "yerel-user"
 
 
-def baglanti() -> sqlite3.Connection:
+def connection() -> sqlite3.Connection:
     if "conn" not in g:
-        g.conn = db.baglan()
+        g.conn = db.connect()
     return g.conn
 
 
-def _coz(ham, bos):
-    if not ham:
-        return bos
+def _resolve(raw, empty):
+    if not raw:
+        return empty
     try:
-        return json.loads(ham)
+        return json.loads(raw)
     except (ValueError, TypeError):
-        return bos
+        return empty
 
 
-def _blok(satir: sqlite3.Row) -> dict:
-    d = dict(satir)
-    d["properties"] = _coz(d.get("properties"), {})
-    d["format"] = _coz(d.get("format"), {})
-    d["content"] = _coz(d.get("content"), [])
-    d["view_ids"] = _coz(d.get("view_ids"), [])
-    d["discussions"] = _coz(d.get("discussions"), [])
+def _block(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["properties"] = _resolve(d.get("properties"), {})
+    d["format"] = _resolve(d.get("format"), {})
+    d["content"] = _resolve(d.get("content"), [])
+    d["view_ids"] = _resolve(d.get("view_ids"), [])
+    d["discussions"] = _resolve(d.get("discussions"), [])
     for b in ("alive", "is_template", "moved_to_trash"):
         if b in d:
             d[b] = bool(d[b])
@@ -60,40 +60,40 @@ def _iso(ms) -> str | None:
     return datetime.datetime.fromtimestamp(ms / 1000).isoformat(timespec="minutes")
 
 
-def _baslik(satir_veya_dict) -> str:
-    p = satir_veya_dict.get("properties") if isinstance(satir_veya_dict, dict) else {}
+def _title(row_or_dict) -> str:
+    p = row_or_dict.get("properties") if isinstance(row_or_dict, dict) else {}
     t = p.get("title") if isinstance(p, dict) else None
     if not isinstance(t, list):
         return ""
-    return "".join(parca[0] for parca in t
-                   if isinstance(parca, list) and parca and isinstance(parca[0], str))
+    return "".join(part[0] for part in t
+                   if isinstance(part, list) and part and isinstance(part[0], str))
 
 
-# durum / meta
+# state / meta
 
-@api.get("/durum")
-def durum():
-    conn = baglanti()
-    say = lambda s: conn.execute(s).fetchone()["n"]
+@api.get("/status")
+def state():
+    conn = connection()
+    say_value = lambda s: conn.execute(s).fetchone()["n"]
     return jsonify({
-        "surum": __version__,
-        "veritabani": db.veri_yolu(),
+        "version": __version__,
+        "veritabani": db.data_path(),
         "sqlite": sqlite3.sqlite_version,
-        "sema_surumu": db.SEMA_SURUMU,
-        "blok": say("SELECT COUNT(*) n FROM block WHERE alive=1 AND moved_to_trash=0"),
-        "cop": say("SELECT COUNT(*) n FROM block WHERE moved_to_trash=1"),
-        "koleksiyon": say("SELECT COUNT(*) n FROM collection WHERE alive=1"),
-        "gorunum": say("SELECT COUNT(*) n FROM collection_view WHERE alive=1"),
-        "yorum": say("SELECT COUNT(*) n FROM comment WHERE alive=1"),
-        "transaction": say("SELECT COUNT(*) n FROM transaction_log"),
-        "fts5": _fts5_var(conn),
-        "blok_tipleri": db.BLOK_TIPLERI,
-        "property_tipleri": db.PROPERTY_TIPLERI,
-        "gorunum_tipleri": db.GORUNUM_TIPLERI,
+        "schema_version": db.SCHEMA_VERSION,
+        "block": say_value("SELECT COUNT(*) n FROM block WHERE alive=1 AND moved_to_trash=0"),
+        "trash": say_value("SELECT COUNT(*) n FROM block WHERE moved_to_trash=1"),
+        "collection": say_value("SELECT COUNT(*) n FROM collection WHERE alive=1"),
+        "view": say_value("SELECT COUNT(*) n FROM collection_view WHERE alive=1"),
+        "comment": say_value("SELECT COUNT(*) n FROM comment WHERE alive=1"),
+        "transaction": say_value("SELECT COUNT(*) n FROM transaction_log"),
+        "fts5": _fts5_available(conn),
+        "block_types": db.BLOCK_TYPES,
+        "property_types": db.PROPERTY_TYPES,
+        "view_types": db.VIEW_TYPES,
     })
 
 
-def _fts5_var(conn) -> bool:
+def _fts5_available(conn) -> bool:
     try:
         conn.execute("SELECT 1 FROM block_fts LIMIT 1").fetchone()
         return True
@@ -104,694 +104,694 @@ def _fts5_var(conn) -> bool:
 # space
 
 @api.get("/space")
-def space_listesi():
-    conn = baglanti()
-    sonuc = []
+def space_list():
+    conn = connection()
+    result = []
     for s in conn.execute("SELECT * FROM space ORDER BY created_time").fetchall():
         d = dict(s)
-        d["pages"] = _coz(d["pages"], [])
-        d["settings"] = _coz(d["settings"], {})
-        sonuc.append(d)
-    return jsonify(sonuc)
+        d["pages"] = _resolve(d["pages"], [])
+        d["settings"] = _resolve(d["settings"], {})
+        result.append(d)
+    return jsonify(result)
 
 
-@api.get("/kenar/<space_id>")
-def kenar_agaci(space_id: str):
-    """Sidebar: favoriler, sayfa agaci (ic ice), son gezilenler."""
-    conn = baglanti()
+@api.get("/edges/<space_id>")
+def sidebar_tree(space_id: str):
+    """Sidebar: favorites, page tree (inner pages), and recently visited pages."""
+    conn = connection()
     s = conn.execute("SELECT pages FROM space WHERE id = ?", (space_id,)).fetchone()
     if s is None:
-        return jsonify({"hata": "space yok"}), 404
-    kok_ids = _coz(s["pages"], [])
+        return jsonify({"error": "Workspace not found"}), 404
+    root_ids = _resolve(s["pages"], [])
 
-    satirlar = conn.execute(
+    rows = conn.execute(
         "SELECT id, type, properties, format, content, parent_id, collection_id"
         " FROM block WHERE space_id = ? AND alive = 1 AND moved_to_trash = 0",
         (space_id,),
     ).fetchall()
-    harita = {r["id"]: _blok(r) for r in satirlar}
+    map = {r["id"]: _block(r) for r in rows}
 
-    def dugum(bid, derinlik=0):
-        b = harita.get(bid)
-        if b is None or derinlik > 6:
+    def node(bid, depth=0):
+        b = map.get(bid)
+        if b is None or depth > 6:
             return None
-        cocuklar = []
+        children_list = []
         for cid in b["content"]:
-            c = harita.get(cid)
+            c = map.get(cid)
             if c and c["type"] in ("page", "collection_view_page"):
-                alt = dugum(cid, derinlik + 1)
-                if alt:
-                    cocuklar.append(alt)
+                below = node(cid, depth + 1)
+                if below:
+                    children_list.append(below)
         return {
             "id": bid,
-            "baslik": _baslik(b) or "Adsız",
-            "ikon": b["format"].get("page_icon"),
-            "tip": b["type"],
-            "ekip": b["format"].get("ekip_alani") if derinlik == 0 else None,
-            "cocuklar": cocuklar,
+            "title": _title(b) or "Untitled",
+            "icon": b["format"].get("page_icon"),
+            "type": b["type"],
+            "team": b["format"].get("ekip_alani") if depth == 0 else None,
+            "cocuklar": children_list,
         }
 
-    agac = [d for d in (dugum(i) for i in kok_ids) if d]
+    tree = [d for d in (node(i) for i in root_ids) if d]
 
-    favori_ids = [r["block_id"] for r in conn.execute(
+    favorite_ids = [r["block_id"] for r in conn.execute(
         "SELECT block_id FROM follow WHERE user_id = ? AND space_id = ?"
-        " ORDER BY created_time DESC", (KULLANICI, space_id)).fetchall()]
-    favoriler = [{"id": i, "baslik": _baslik(harita[i]) or "Adsız",
-                  "ikon": harita[i]["format"].get("page_icon")}
-                 for i in favori_ids if i in harita]
+        " ORDER BY created_time DESC", (USER, space_id)).fetchall()]
+    favorites = [{"id": i, "title": _title(map[i]) or "Untitled",
+                  "icon": map[i]["format"].get("page_icon")}
+                 for i in favorite_ids if i in map]
 
-    son_ids = [r["block_id"] for r in conn.execute(
+    last_ids = [r["block_id"] for r in conn.execute(
         "SELECT block_id FROM page_visit WHERE user_id = ? AND space_id = ?"
-        " ORDER BY last_visited DESC LIMIT 8", (KULLANICI, space_id)).fetchall()]
-    son = [{"id": i, "baslik": _baslik(harita[i]) or "Adsız",
-            "ikon": harita[i]["format"].get("page_icon")}
-           for i in son_ids if i in harita]
+        " ORDER BY last_visited DESC LIMIT 8", (USER, space_id)).fetchall()]
+    last = [{"id": i, "title": _title(map[i]) or "Untitled",
+            "icon": map[i]["format"].get("page_icon")}
+           for i in last_ids if i in map]
 
-    sablonlar = [{"id": b["id"], "baslik": _baslik(b) or "Adsız",
-                  "ikon": b["format"].get("page_icon")}
-                 for b in (_blok(r) for r in conn.execute(
+    template_items = [{"id": b["id"], "title": _title(b) or "Untitled",
+                  "icon": b["format"].get("page_icon")}
+                 for b in (_block(r) for r in conn.execute(
                      "SELECT id, properties, format FROM block WHERE space_id = ?"
                      " AND is_template = 1 AND alive = 1 AND moved_to_trash = 0",
                      (space_id,)).fetchall())]
-    okunmamis = conn.execute(
+    unread = conn.execute(
         "SELECT COUNT(*) n FROM notification WHERE user_id = ? AND read = 0",
-        (_kullanici_id(),)).fetchone()["n"]
-    # Paylasilan: yerel agdan baglanan kisilerin duzenledigi sayfalar
-    paylasilan, onbellek, gorulen = [], {}, set()
+        (_user_id(),)).fetchone()["n"]
+    # Shared: pages edited by people connected over the local network
+    shared, cache, seen = [], {}, set()
     for r in conn.execute("SELECT user_id, operations FROM transaction_log WHERE user_id LIKE 'ag:%'"
                           " ORDER BY timestamp DESC LIMIT 300").fetchall():
         for u in _UUID_RE.findall(r["operations"] or ""):
-            s = _icindeki_sayfa(conn, u, onbellek) if u in harita else None
-            if s and s in harita and s not in gorulen:
-                gorulen.add(s)
-                paylasilan.append({"id": s, "baslik": _baslik(harita[s]) or "Adsız",
-                                   "ikon": harita[s]["format"].get("page_icon"), "tip": harita[s]["type"],
-                                   "kim": r["user_id"][3:]})
-        if len(paylasilan) >= 12:
+            s = _inner_page(conn, u, cache) if u in map else None
+            if s and s in map and s not in seen:
+                seen.add(s)
+                shared.append({"id": s, "title": _title(map[s]) or "Untitled",
+                                   "icon": map[s]["format"].get("page_icon"), "type": map[s]["type"],
+                                   "who": r["user_id"][3:]})
+        if len(shared) >= 12:
             break
-    return jsonify({"agac": agac, "favoriler": favoriler, "son": son,
-                    "sablonlar": sablonlar, "okunmamis": okunmamis,
-                    "paylasilan": paylasilan, "ortak": canli.ag_durumu()})
+    return jsonify({"tree": tree, "favorites": favorites, "last_time": last,
+                    "templates": template_items, "unread": unread,
+                    "shared": shared, "team": live.network_status()})
 
 
-# blok / sayfa
+# block / page
 
-@api.get("/block/<blok_id>")
-def blok_getir(blok_id: str):
-    satir = baglanti().execute("SELECT * FROM block WHERE id = ?", (blok_id,)).fetchone()
-    if satir is None:
-        return jsonify({"hata": "blok bulunamadı"}), 404
-    return jsonify(_blok(satir))
+@api.get("/block/<block_id>")
+def get_block(block_id: str):
+    row = connection().execute("SELECT * FROM block WHERE id = ?", (block_id,)).fetchone()
+    if row is None:
+        return jsonify({"error": "block not found"}), 404
+    return jsonify(_block(row))
 
 
-@api.get("/page/<blok_id>")
-def sayfa_getir(blok_id: str):
-    conn = baglanti()
-    kok = conn.execute(
-        "SELECT * FROM block WHERE id = ? AND alive = 1", (blok_id,)).fetchone()
-    if kok is None:
-        return jsonify({"hata": "sayfa bulunamadı"}), 404
+@api.get("/page/<block_id>")
+def get_page(block_id: str):
+    conn = connection()
+    root = conn.execute(
+        "SELECT * FROM block WHERE id = ? AND alive = 1", (block_id,)).fetchone()
+    if root is None:
+        return jsonify({"error": "page not found"}), 404
 
-    satirlar = conn.execute(
+    rows = conn.execute(
         """
-        WITH RECURSIVE agac(id, derinlik) AS (
+        WITH RECURSIVE tree_ids(id, depth) AS (
             SELECT id, 0 FROM block WHERE id = ?
             UNION ALL
-            SELECT b.id, a.derinlik + 1 FROM block b JOIN agac a ON b.parent_id = a.id
-            WHERE b.alive = 1 AND a.derinlik < 12
+            SELECT b.id, a.depth + 1 FROM block b JOIN tree_ids a ON b.parent_id = a.id
+            WHERE b.alive = 1 AND a.depth < 12
         )
-        SELECT b.* FROM block b JOIN agac ON b.id = agac.id
+        SELECT b.* FROM block b JOIN tree_ids ON b.id = tree_ids.id
         WHERE b.alive = 1 AND b.moved_to_trash = 0
         """,
-        (blok_id,),
+        (block_id,),
     ).fetchall()
-    bloklar = {s["id"]: _blok(s) for s in satirlar}
+    blocks = {s["id"]: _block(s) for s in rows}
 
-    # ziyaret kaydi (page_visit). ?ziyaret=0 ile atlanir; cogaltma ve tasima icin
-    # yuklenen sayfalar son gezilenlere girmez.
-    if request.args.get("ziyaret") != "0":
+    # visit record (page_visit). Skipped with ?visit=0; used for duplicating and moving
+    # uploaded pages do not enter recent visits.
+    if request.args.get("visit") != "0":
       conn.execute(
         "INSERT INTO page_visit(id, space_id, user_id, block_id, last_visited)"
         " VALUES(?,?,?,?,?)"
         " ON CONFLICT(user_id, block_id) DO UPDATE SET"
         " visit_count = visit_count + 1, last_visited = excluded.last_visited",
-        (db.yeni_id(), kok["space_id"], KULLANICI, blok_id, db.simdi()),
+        (db.new_id(), root["space_id"], USER, block_id, db.now()),
       )
-      conn.execute("INSERT INTO page_view_log(block_id, user_id, zaman) VALUES(?,?,?)",
-                   (blok_id, _kullanici_id(), db.simdi()))
+      conn.execute("INSERT INTO page_view_log(block_id, user_id, time) VALUES(?,?,?)",
+                   (block_id, _user_id(), db.now()))
       conn.commit()
 
     # breadcrumb
-    yol, gecerli, kalkan = [], kok["parent_id"], 0
-    while gecerli and kalkan < 12:
-        ust = conn.execute(
+    path_value, valid, guard = [], root["parent_id"], 0
+    while valid and guard < 12:
+        top_value = conn.execute(
             "SELECT id, properties, parent_id, parent_table FROM block WHERE id = ?",
-            (gecerli,)).fetchone()
-        if ust is None:
+            (valid,)).fetchone()
+        if top_value is None:
             break
-        yol.append({"id": ust["id"], "baslik": _baslik(_blok(ust)) or "Adsız"})
-        gecerli, kalkan = ust["parent_id"], kalkan + 1
-    yol.reverse()
+        path_value.append({"id": top_value["id"], "title": _title(_block(top_value)) or "Untitled"})
+        valid, guard = top_value["parent_id"], guard + 1
+    path_value.reverse()
 
-    favori = conn.execute(
+    favorite = conn.execute(
         "SELECT 1 FROM follow WHERE user_id = ? AND block_id = ?",
-        (KULLANICI, blok_id)).fetchone() is not None
+        (USER, block_id)).fetchone() is not None
 
-    satir_bilgisi = None
-    if kok["type"] == "page" and kok["collection_id"]:
-        kol = conn.execute("SELECT * FROM collection WHERE id = ? AND alive = 1",
-                           (kok["collection_id"],)).fetchone()
-        if kol is not None and kol["parent_id"] == kok["parent_id"]:
-            sema = _coz(kol["schema"], {})
-            satir = _koleksiyon_satirlari(conn, kol, sema, tek_id=blok_id)
-            satir_bilgisi = {
-                "koleksiyon": {"id": kol["id"], "name": kol["name"], "schema": sema},
-                "degerler": satir[0]["degerler"] if satir else {},
+    row_info = None
+    if root["type"] == "page" and root["collection_id"]:
+        column = conn.execute("SELECT * FROM collection WHERE id = ? AND alive = 1",
+                           (root["collection_id"],)).fetchone()
+        if column is not None and column["parent_id"] == root["parent_id"]:
+            table_schema = _resolve(column["schema"], {})
+            row = _collection_rows(conn, column, table_schema, single_id=block_id)
+            row_info = {
+                "collection": {"id": column["id"], "name": column["name"], "schema": table_schema},
+                "values": row[0]["values"] if row else {},
             }
 
     return jsonify({
-        "kok": blok_id, "bloklar": bloklar, "breadcrumb": yol, "favori": favori,
-        "satir": satir_bilgisi,
+        "root": block_id, "bloklar": blocks, "breadcrumb": path_value, "favorite": favorite,
+        "row": row_info,
     })
 
 
 # transaction
 
-def _yerel_istek() -> bool:
+def _local_request() -> bool:
     return request.remote_addr in ("127.0.0.1", "::1")
 
 
-def _kim() -> tuple[str, str]:
-    """(istemci sekme kimligi, kullanici adi) — X-Istemci / X-Kullanici-Adi basliklarindan."""
-    istemci = (request.headers.get("X-Istemci") or "")[:64]
-    ad = unquote(request.headers.get("X-Kullanici-Adi") or "").strip()[:40]
-    return istemci, ad or "Ben"
+def _who() -> tuple[str, str]:
+    """(client tab identity, user name) — taken from the X-Client / X-User-Name headers."""
+    caller = (request.headers.get("X-Client") or "")[:64]
+    ad = unquote(request.headers.get("X-User-Name") or "").strip()[:40]
+    return caller, ad or "Ben"
 
 
-def _kullanici_id() -> str:
-    """Yerel pencere 'yerel-kullanici'; agdan baglananlar kendi adlariyla yazar
-    (son duzenleyen / olusturan alanlarinda gorunur)."""
-    return KULLANICI if _yerel_istek() else "ag:" + _kim()[1]
+def _user_id() -> str:
+    """Local window 'yerel-user'; people connecting over the network write with their own names
+    (shown in the last-edited / created-by fields)."""
+    return USER if _local_request() else "ag:" + _who()[1]
 
 
-def _degisiklik_yayinla(conn, etkilenen: list[dict], tx_id=None, istemci_adi: tuple | None = None) -> None:
-    """Etkilenen kayitlari, iceren sayfalari ve koleksiyonlari yayinlar.
-    Istemciler kendi actiklari sayfayla kesisiyorsa /api/kayitlar ile yeni degerleri ceker."""
-    istemci, ad = istemci_adi or _kim()
-    onbellek: dict = {}
-    bloklar, sayfalar, koleksiyonlar, gorunumler, agac = [], set(), set(), [], False
-    for k in etkilenen:
-        tablo, kid = k["table"], k["id"]
-        if tablo == "block":
-            bloklar.append(kid)
+def _publish_change(conn, affected: list[dict], tx_id=None, client_name: tuple | None = None) -> None:
+    """Publishes the affected records, the pages containing them, and the collections.
+    If clients have open pages that overlap, they fetch new values via /api/records."""
+    caller, ad = client_name or _who()
+    cache: dict = {}
+    blocks, pages, collections, views, tree = [], set(), set(), [], False
+    for k in affected:
+        table, item_id = k["table"], k["id"]
+        if table == "block":
+            blocks.append(item_id)
             r = conn.execute("SELECT type, parent_id, parent_table, collection_id FROM block WHERE id = ?",
-                             (kid,)).fetchone()
+                             (item_id,)).fetchone()
             if r is None:
                 continue
-            if r["type"] in SAYFA_TIPLERI or r["parent_table"] == "space":
-                agac = True
+            if r["type"] in PAGE_TYPES or r["parent_table"] == "space":
+                tree = True
             if r["collection_id"]:
-                koleksiyonlar.add(r["collection_id"])
-            sayfa = _icindeki_sayfa(conn, kid, onbellek) or (
-                _icindeki_sayfa(conn, r["parent_id"], onbellek) if r["parent_table"] == "block" else None)
-            if sayfa:
-                sayfalar.add(sayfa)
-        elif tablo == "collection":
-            koleksiyonlar.add(kid)
-        elif tablo == "collection_view":
-            gorunumler.append(kid)
+                collections.add(r["collection_id"])
+            page = _inner_page(conn, item_id, cache) or (
+                _inner_page(conn, r["parent_id"], cache) if r["parent_table"] == "block" else None)
+            if page:
+                pages.add(page)
+        elif table == "collection":
+            collections.add(item_id)
+        elif table == "collection_view":
+            views.append(item_id)
             r = conn.execute("SELECT b.collection_id FROM collection_view v JOIN block b ON b.id = v.parent_id"
-                             " WHERE v.id = ?", (kid,)).fetchone()
+                             " WHERE v.id = ?", (item_id,)).fetchone()
             if r and r["collection_id"]:
-                koleksiyonlar.add(r["collection_id"])
-        elif tablo == "space":
-            agac = True
-    canli.merkez.yayinla({
-        "tur": "degisti", "istemci": istemci, "kim": ad, "tx": tx_id,
-        "bloklar": bloklar, "sayfalar": sorted(sayfalar), "koleksiyonlar": sorted(koleksiyonlar),
-        "gorunumler": gorunumler, "agac": agac,
+                collections.add(r["collection_id"])
+        elif table == "space":
+            tree = True
+    live.hub.publish({
+        "type": "changed", "client": caller, "who": ad, "tx": tx_id,
+        "bloklar": blocks, "pages": sorted(pages), "collections": sorted(collections),
+        "view_list": views, "tree": tree,
     })
 
 
 @api.post("/transaction")
-def transaction_gonder():
-    govde = request.get_json(silent=True) or {}
-    conn = baglanti()
+def transaction_send():
+    body = request.get_json(silent=True) or {}
+    conn = connection()
     try:
-        sonuc = ops.uygula(
-            conn, govde.get("operations"),
-            user_id=_kullanici_id(),
-            is_undo=bool(govde.get("is_undo")),
-            aciklama=govde.get("aciklama"),
+        result = ops.apply(
+            conn, body.get("operations"),
+            user_id=_user_id(),
+            is_undo=bool(body.get("is_undo")),
+            description=body.get("description"),
         )
-    except ops.OperationHatasi as e:
-        return jsonify({"hata": str(e)}), 400
+    except ops.OperationError as e:
+        return jsonify({"error": str(e)}), 400
     except sqlite3.Error as e:
-        return jsonify({"hata": f"sqlite: {e}"}), 500
-    _degisiklik_yayinla(conn, sonuc.get("etkilenen", []), sonuc.get("transaction_id"))
-    if not govde.get("is_undo"):
+        return jsonify({"error": f"sqlite: {e}"}), 500
+    _publish_change(conn, result.get("etkilenen", []), result.get("transaction_id"))
+    if not body.get("is_undo"):
         try:
-            yeni_bildirim = sonuc.get("bildirim", 0) + bildirim.duzenleme_bildirimleri(
-                conn, sonuc.get("etkilenen", []), _kullanici_id())
+            new_notification = result.get("notification", 0) + notification.edit_notifications(
+                conn, result.get("etkilenen", []), _user_id())
         except sqlite3.Error:
-            yeni_bildirim = 0
-        if yeni_bildirim:
-            canli.merkez.yayinla({"tur": "degisti", "istemci": "bildirim", "kim": "", "bloklar": [],
-                                  "sayfalar": [], "koleksiyonlar": [], "gorunumler": [], "agac": False,
-                                  "bildirim": True})
-    # veritabani otomasyonlari (sunucuda, her istemci icin)
-    if not govde.get("is_undo"):
+            new_notification = 0
+        if new_notification:
+            live.hub.publish({"type": "changed", "client": "notification", "who": "", "bloklar": [],
+                                  "pages": [], "collections": [], "view_list": [], "tree": False,
+                                  "notification": True})
+    # database automations (run on the server, for every client)
+    if not body.get("is_undo"):
         try:
-            oto_ops, calisan = otomasyon.tetikle(conn, govde.get("operations"), _kullanici_id())
-            if oto_ops:
-                o = ops.uygula(conn, oto_ops, user_id=otomasyon.OTOMASYON_KULLANICI, aciklama="otomasyon")
-                _degisiklik_yayinla(conn, o.get("etkilenen", []), o.get("transaction_id"), ("otomasyon", "Otomasyon"))
-            if calisan:
-                sonuc["otomasyon"] = calisan
-                canli.merkez.yayinla({"tur": "degisti", "istemci": "otomasyon", "kim": "Otomasyon", "bloklar": [],
-                                      "sayfalar": [], "koleksiyonlar": [], "gorunumler": [], "agac": False, "bildirim": True})
-        except (ops.OperationHatasi, sqlite3.Error) as e:
-            sonuc["otomasyon_hata"] = str(e)
-    return jsonify(sonuc)
+            auto_ops, worker = automation.fire_automation(conn, body.get("operations"), _user_id())
+            if auto_ops:
+                o = ops.apply(conn, auto_ops, user_id=automation.AUTOMATION_USER, description="automation")
+                _publish_change(conn, o.get("etkilenen", []), o.get("transaction_id"), ("automation", "Otomasyon"))
+            if worker:
+                result["automation"] = worker
+                live.hub.publish({"type": "changed", "client": "automation", "who": "Otomasyon", "bloklar": [],
+                                      "pages": [], "collections": [], "view_list": [], "tree": False, "notification": True})
+        except (ops.OperationError, sqlite3.Error) as e:
+            result["automation_error"] = str(e)
+    return jsonify(result)
 
 
-# canli (gercek zamanli)
-@api.get("/canli")
-def canli_bekle():
-    """Uzun yoklama: ?son=<seq>. Yeni olay olunca hemen, yoksa ~20 sn sonra doner."""
+# live (real-time)
+@api.get("/live")
+def live_wait():
+    """Long poll: ?son=<seq>. Returns immediately on a new event, otherwise after ~20 s."""
     try:
-        son = int(request.args.get("son", "-1"))
+        last = int(request.args.get("last_time", "-1"))
     except ValueError:
-        son = -1
-    sonuc = canli.merkez.bekle(son)
-    sonuc["varliklar"] = canli.merkez.varliklar()
-    return jsonify(sonuc)
+        last = -1
+    result = live.hub.wait_for(last)
+    result["assets"] = live.hub.assets()
+    return jsonify(result)
 
 
-@api.post("/varlik")
-def varlik_bildir():
-    """Varlik: kim hangi sayfada, hangi blokta."""
+@api.post("/presence")
+def presence_report():
+    """Presence: who is on which page and in which block."""
     d = request.get_json(silent=True) or {}
-    istemci = str(d.get("istemci") or "")[:64]
-    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", istemci):
-        return jsonify({"hata": "istemci kimliği geçersiz"}), 400
-    temiz = lambda x, n: (str(x)[:n] if x else None)
-    canli.merkez.varlik_guncelle(istemci, {
-        "ad": temiz(d.get("ad"), 40) or "Adsız", "renk": temiz(d.get("renk"), 16),
-        "sayfa": temiz(d.get("sayfa"), 64), "blok": temiz(d.get("blok"), 64),
-        "yerel": _yerel_istek(),
+    caller = str(d.get("client") or "")[:64]
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", caller):
+        return jsonify({"error": "Invalid client ID"}), 400
+    clean = lambda x, n: (str(x)[:n] if x else None)
+    live.hub.presence_update(caller, {
+        "name": clean(d.get("name"), 40) or "Untitled", "color": clean(d.get("color"), 16),
+        "page": clean(d.get("page"), 64), "block": clean(d.get("block"), 64),
+        "local": _local_request(),
     })
     return jsonify({"ok": True})
 
 
-@api.post("/varlik/ayril")
-def varlik_ayril():
+@api.post("/presence/leave")
+def presence_leave():
     d = request.get_json(silent=True, force=True) or {}
-    canli.merkez.varlik_sil(str(d.get("istemci") or "")[:64])
+    live.hub.presence_remove(str(d.get("client") or "")[:64])
     return jsonify({"ok": True})
 
 
-@api.post("/kayitlar")
-def kayitlari_getir():
-    """Verilen blok id'lerinin guncel kayitlarini dondurur."""
+@api.post("/records")
+def fetch_records():
+    """Returns the current records for the given block ids."""
     ids = [str(i) for i in ((request.get_json(silent=True) or {}).get("ids") or [])][:500]
     if not ids:
         return jsonify({"bloklar": {}})
-    conn = baglanti()
-    satirlar = conn.execute(
+    conn = connection()
+    rows = conn.execute(
         f"SELECT * FROM block WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
-    return jsonify({"bloklar": {r["id"]: _blok(r) for r in satirlar}})
+    return jsonify({"bloklar": {r["id"]: _block(r) for r in rows}})
 
 
-@api.get("/ortak")
-def ortak_durum():
-    if not _yerel_istek():
+@api.get("/team")
+def shared_status():
+    if not _local_request():
         abort(403)
-    d = canli.ag_durumu()
-    davet = current_app.config.get("DAVET")
-    adres = f"http://{canli.yerel_ip()}:{d['port']}" if d["acik"] else None
-    return jsonify({**d, "adres": adres, "baglanti": f"{adres}/?davet={davet}" if adres and davet else None,
-                    "cevrimici": canli.merkez.varliklar()})
+    d = live.network_status()
+    invite = current_app.config.get("INVITE")
+    address = f"http://{live.local_ip()}:{d['port']}" if d["open"] else None
+    return jsonify({**d, "address": address, "connection": f"{address}/?invite={invite}" if address and invite else None,
+                    "online": live.hub.assets()})
 
 
-@api.post("/ortak")
-def ortak_ayarla():
-    if not _yerel_istek():
+@api.post("/team")
+def shared_set():
+    if not _local_request():
         abort(403)
-    acik = bool((request.get_json(silent=True) or {}).get("acik"))
-    uyg = current_app._get_current_object()
-    if acik:
+    open = bool((request.get_json(silent=True) or {}).get("open"))
+    app_bp = current_app._get_current_object()
+    if open:
         try:
-            canli.ag_baslat(uyg)
+            live.network_start(app_bp)
         except OSError as e:
-            return jsonify({"hata": f"ag dinleyicisi acilamadi: {e}"}), 500
+            return jsonify({"error": f"Could not start network listener: {e}"}), 500
     else:
-        canli.ag_durdur(uyg)
-    return ortak_durum()
+        live.network_stop(app_bp)
+    return shared_status()
 
 
-@api.post("/geri-al")
-def geri_al():
+@api.post("/undo")
+def undo():
     try:
-        conn = baglanti()
-        sonuc = ops.geri_al(conn, user_id=_kullanici_id())
-        _degisiklik_yayinla(conn, sonuc.get("etkilenen", []), sonuc.get("transaction_id"))
-        return jsonify(sonuc)
-    except ops.OperationHatasi as e:
-        return jsonify({"hata": str(e)}), 400
+        conn = connection()
+        result = ops.undo(conn, user_id=_user_id())
+        _publish_change(conn, result.get("etkilenen", []), result.get("transaction_id"))
+        return jsonify(result)
+    except ops.OperationError as e:
+        return jsonify({"error": str(e)}), 400
 
 
-@api.post("/yinele")
-def yinele():
+@api.post("/redo")
+def redo():
     try:
-        conn = baglanti()
-        sonuc = ops.yinele(conn, user_id=_kullanici_id())
-        _degisiklik_yayinla(conn, sonuc.get("etkilenen", []), sonuc.get("transaction_id"))
-        return jsonify(sonuc)
-    except ops.OperationHatasi as e:
-        return jsonify({"hata": str(e)}), 400
+        conn = connection()
+        result = ops.redo(conn, user_id=_user_id())
+        _publish_change(conn, result.get("etkilenen", []), result.get("transaction_id"))
+        return jsonify(result)
+    except ops.OperationError as e:
+        return jsonify({"error": str(e)}), 400
 
 
-@api.get("/gecmis")
-def gecmis():
-    blok = request.args.get("blok")
-    conn = baglanti()
-    if blok:
+@api.get("/history")
+def history():
+    block = request.args.get("block")
+    conn = connection()
+    if block:
         ids = [r["id"] for r in conn.execute(
-            "WITH RECURSIVE agac(id, d) AS (SELECT id, 0 FROM block WHERE id = ?"
-            " UNION ALL SELECT b.id, a.d + 1 FROM block b JOIN agac a"
-            " ON b.parent_id = a.id WHERE a.d < 12) SELECT id FROM agac", (blok,)).fetchall()]
-        sorgu_metni = " OR ".join(["instr(operations, ?) > 0"] * len(ids)) or "0"
-        satirlar = conn.execute(
-            f"SELECT id, timestamp, is_undo, aciklama, operations FROM transaction_log"
-            f" WHERE {sorgu_metni} ORDER BY timestamp DESC LIMIT 80", ids).fetchall()
+            "WITH RECURSIVE tree_ids(id, d) AS (SELECT id, 0 FROM block WHERE id = ?"
+            " UNION ALL SELECT b.id, a.d + 1 FROM block b JOIN tree_ids a"
+            " ON b.parent_id = a.id WHERE a.d < 12) SELECT id FROM tree_ids", (block,)).fetchall()]
+        query_text = " OR ".join(["instr(operations, ?) > 0"] * len(ids)) or "0"
+        rows = conn.execute(
+            f"SELECT id, timestamp, is_undo, description, operations FROM transaction_log"
+            f" WHERE {query_text} ORDER BY timestamp DESC LIMIT 80", ids).fetchall()
     else:
-        satirlar = conn.execute(
-            "SELECT id, timestamp, is_undo, aciklama, operations FROM transaction_log"
+        rows = conn.execute(
+            "SELECT id, timestamp, is_undo, description, operations FROM transaction_log"
             " ORDER BY timestamp DESC LIMIT 80").fetchall()
-    sonuc = []
-    for r in satirlar:
-        islemler = _coz(r["operations"], [])
-        sonuc.append({
-            "id": r["id"], "zaman": r["timestamp"], "geri_alma": bool(r["is_undo"]),
-            "yineleme": bool(r["aciklama"] and r["aciklama"].startswith("yinele:")),
-            "op_sayisi": len(islemler),
-            "ozet": _islem_ozeti(islemler),
+    result = []
+    for r in rows:
+        operations = _resolve(r["operations"], [])
+        result.append({
+            "id": r["id"], "time": r["timestamp"], "undo_ops": bool(r["is_undo"]),
+            "redo": bool(r["description"] and r["description"].startswith("redo:")),
+            "op_count": len(operations),
+            "summary": _op_summary(operations),
         })
-    return jsonify(sonuc)
+    return jsonify(result)
 
 
-def _islem_ozeti(islemler: list) -> str:
-    """Transaction'i insanin okuyacagi tek satira cevirir."""
-    if not islemler:
+def _op_summary(operations: list) -> str:
+    """Turns a transaction into a single line a person can read."""
+    if not operations:
         return ""
-    ilk = islemler[0]
-    tablo = (ilk.get("pointer") or {}).get("table", "")
-    yol = ilk.get("path") or []
-    komut = ilk.get("command", "")
-    if komut == "set" and not yol:
-        return {"block": "blok oluşturuldu", "collection": "veritabanı oluşturuldu",
-                "collection_view": "görünüm eklendi", "comment": "yorum eklendi",
-                "discussion": "tartışma açıldı"}.get(tablo, "kayıt oluşturuldu")
-    if yol[:2] == ["properties", "title"]:
-        return "metin düzenlendi"
-    if yol and yol[0] == "type":
-        return f"tür değişti: {ilk.get('args')}"
-    if yol and yol[0] == "prop":
-        return "veritabanı hücresi düzenlendi"
-    if yol and yol[0] == "moved_to_trash":
-        return "çöpe taşındı" if ilk.get("args") else "çöpten geri alındı"
-    if yol and yol[0] == "alive":
-        return "silindi" if not ilk.get("args") else "geri getirildi"
-    if yol and yol[0] == "format":
-        return "biçim değişti"
-    if yol and yol[0] == "schema":
-        return "alan şeması değişti"
-    if yol and yol[0] == "query2":
-        return "filtre/sıralama değişti"
-    if komut in ("listAfter", "listBefore"):
-        return "sıralama / taşıma"
-    if komut == "listRemove":
-        return "listeden çıkarıldı"
-    return f"{tablo}.{'.'.join(yol)}"
+    first = operations[0]
+    table = (first.get("pointer") or {}).get("table", "")
+    path_value = first.get("path") or []
+    command = first.get("command", "")
+    if command == "set" and not path_value:
+        return {"block": "block created", "collection": "database created",
+                "collection_view": "view added", "comment": "comment added",
+                "discussion": "discussion opened"}.get(table, "record created")
+    if path_value[:2] == ["properties", "title"]:
+        return "text edited"
+    if path_value and path_value[0] == "type":
+        return f"type changed: {first.get('args')}"
+    if path_value and path_value[0] == "prop":
+        return "database cell edited"
+    if path_value and path_value[0] == "moved_to_trash":
+        return "moved to trash" if first.get("args") else "restored from trash"
+    if path_value and path_value[0] == "alive":
+        return "deleted" if not first.get("args") else "restored"
+    if path_value and path_value[0] == "format":
+        return "format changed"
+    if path_value and path_value[0] == "schema":
+        return "property schema changed"
+    if path_value and path_value[0] == "query2":
+        return "filter/sorting changed"
+    if command in ("listAfter", "listBefore"):
+        return "sorting / moving"
+    if command == "listRemove":
+        return "removed from list"
+    return f"{table}.{'.'.join(path_value)}"
 
 
-# koleksiyon
+# collection
 
 
-def _rollup(conn, tanim: dict, hedefler: list[str]):
+def _rollup(conn, definition: dict, targets: list[str]):
     """relation uzerinden toplama: count / sum / avg / min / max / show."""
-    islev = tanim.get("function", "count")
-    if islev == "count":
-        return float(len(hedefler))
-    if not hedefler:
-        return [] if islev == "show" else None
-    hedef_kisa = tanim.get("target_property", "title")
-    yer = ",".join("?" * len(hedefler))
-    if hedef_kisa == "title":
-        degerler = [_baslik(_blok(r)) for r in conn.execute(
-            f"SELECT properties FROM block WHERE id IN ({yer})", hedefler).fetchall()]
+    aggregate = definition.get("function", "count")
+    if aggregate == "count":
+        return float(len(targets))
+    if not targets:
+        return [] if aggregate == "show" else None
+    target_short = definition.get("target_property", "title")
+    placeholders = ",".join("?" * len(targets))
+    if target_short == "title":
+        values_list = [_title(_block(r)) for r in conn.execute(
+            f"SELECT properties FROM block WHERE id IN ({placeholders})", targets).fetchall()]
     else:
-        degerler = [_coz(r["property_value"], None) for r in conn.execute(
+        values_list = [_resolve(r["property_value"], None) for r in conn.execute(
             f"SELECT property_value FROM block_property_value"
-            f" WHERE property_short_id = ? AND parent_id IN ({yer})",
-            [hedef_kisa, *hedefler]).fetchall()]
-    if islev == "show":
-        return [d for d in degerler if d not in (None, "")]
-    sayilar = []
-    for d in degerler:
+            f" WHERE property_short_id = ? AND parent_id IN ({placeholders})",
+            [target_short, *targets]).fetchall()]
+    if aggregate == "show":
+        return [d for d in values_list if d not in (None, "")]
+    numbers = []
+    for d in values_list:
         try:
-            sayilar.append(float(d))
+            numbers.append(float(d))
         except (TypeError, ValueError):
             pass
-    if not sayilar:
+    if not numbers:
         return None
-    return {"sum": sum(sayilar), "avg": sum(sayilar) / len(sayilar),
-            "min": min(sayilar), "max": max(sayilar)}.get(islev)
+    return {"sum": sum(numbers), "avg": sum(numbers) / len(numbers),
+            "min": min(numbers), "max": max(numbers)}.get(aggregate)
 
 
-def _formul_degeri(tanim: dict, deger):
-    """Formule giden deger: secenek id'leri -> ad, tarih metinleri -> tarih nesnesi."""
-    tip = tanim.get("type")
-    if tip in ("select", "status", "multi_select"):
-        adlar = {o.get("id"): o.get("value") for o in tanim.get("options") or [] if isinstance(o, dict)}
-        if tip == "multi_select":
-            return [adlar.get(v, v) for v in (deger if isinstance(deger, list) else [deger] if deger else [])]
-        return adlar.get(deger, deger)
-    if tip in ("date", "created_time", "last_edited_time", "last_visited_time"):
-        return formul.tarih_coz(deger)
-    if tip == "place":
-        return deger.get("ad") if isinstance(deger, dict) else deger
-    if tip == "verification":
-        return sorgu.dogrulama_durumu(deger)
-    if tip == "button":
+def _formula_value(definition: dict, raw_value):
+    """Values passed to the formula: option ids -> names, date texts -> date objects."""
+    type = definition.get("type")
+    if type in ("select", "status", "multi_select"):
+        names = {o.get("id"): o.get("value") for o in definition.get("options") or [] if isinstance(o, dict)}
+        if type == "multi_select":
+            return [names.get(v, v) for v in (raw_value if isinstance(raw_value, list) else [raw_value] if raw_value else [])]
+        return names.get(raw_value, raw_value)
+    if type in ("date", "created_time", "last_edited_time", "last_visited_time"):
+        return formula.resolve_date(raw_value)
+    if type == "place":
+        return raw_value.get("name") if isinstance(raw_value, dict) else raw_value
+    if type == "verification":
+        return query.verify_status(raw_value)
+    if type == "button":
         return None
-    if tip == "number" and isinstance(deger, str):
+    if type == "number" and isinstance(raw_value, str):
         try:
-            return float(deger)
+            return float(raw_value)
         except ValueError:
             return None
-    return deger
+    return raw_value
 
 
-def _koleksiyon_satirlari(conn, kol, sema: dict, tek_id: str | None = None) -> list[dict]:
-    """Koleksiyonun satirlarini, property degerleri hesaplanmis olarak dondurur.
-    Gorunum endpoint'i ve CSV disa aktarma ayni fonksiyonu kullanir."""
-    # collection_id koleksiyonu barindiran sayfada da dolu; satirlar o sayfanin
-    # altindaki bloklardir, sayfanin kendisi haric.
+def _collection_rows(conn, column, table_schema: dict, single_id: str | None = None) -> list[dict]:
+    """Returns the rows of the collection with property values calculated.
+    The view endpoint and CSV export use the same function."""
+    # collection_id is also filled on the page that holds the collection; rows are the blocks
+    # under that page, excluding the page itself.
     sql = ("SELECT * FROM block WHERE collection_id = ? AND alive = 1"
            " AND moved_to_trash = 0 AND parent_id = ?")
-    parametre = [kol["id"], kol["parent_id"]]
-    if tek_id:
+    parameter = [column["id"], column["parent_id"]]
+    if single_id:
         sql += " AND id = ?"
-        parametre.append(tek_id)
+        parameter.append(single_id)
     else:
         sql += " AND is_template = 0"
-    satir_bloklari = conn.execute(sql + " ORDER BY created_time", parametre).fetchall()
-    if not satir_bloklari:
+    row_blocks = conn.execute(sql + " ORDER BY created_time", parameter).fetchall()
+    if not row_blocks:
         return []
-    # unique_id: olusturma sirasina gore numara. Silinen / cope
-    # atilan satirlar da sayildigi icin numaralar kaymaz, tekrar kullanilmaz.
-    sira_no: dict[str, int] = {}
-    if any(isinstance(t, dict) and t.get("type") == "unique_id" for t in sema.values()):
+    # unique_id: number by creation order. Deleted / trashed
+    # records are counted too, so numbers never shift or get reused.
+    order_no: dict[str, int] = {}
+    if any(isinstance(t, dict) and t.get("type") == "unique_id" for t in table_schema.values()):
         for i, r in enumerate(conn.execute(
                 "SELECT id FROM block WHERE collection_id = ? AND parent_id = ?"
-                " ORDER BY created_time, id", (kol["id"], kol["parent_id"])).fetchall(), 1):
-            sira_no[r["id"]] = i
+                " ORDER BY created_time, id", (column["id"], column["parent_id"])).fetchall(), 1):
+            order_no[r["id"]] = i
 
-    yer = ",".join("?" * len(satir_bloklari))
-    idler = [b["id"] for b in satir_bloklari]
-    degerler: dict[str, dict] = {}
+    placeholders = ",".join("?" * len(row_blocks))
+    ids_list = [b["id"] for b in row_blocks]
+    values_list: dict[str, dict] = {}
     for d in conn.execute(
             f"SELECT parent_id, property_short_id, property_value"
-            f" FROM block_property_value WHERE parent_id IN ({yer})", idler).fetchall():
-        degerler.setdefault(d["parent_id"], {})[d["property_short_id"]] = (
-            _coz(d["property_value"], None))
+            f" FROM block_property_value WHERE parent_id IN ({placeholders})", ids_list).fetchall():
+        values_list.setdefault(d["parent_id"], {})[d["property_short_id"]] = (
+            _resolve(d["property_value"], None))
 
-    iliskiler: dict[tuple[str, str], list[str]] = {}
+    relations: dict[tuple[str, str], list[str]] = {}
     for r in conn.execute(
             f"SELECT from_block_id, property_short_id, to_block_id"
-            f" FROM association_relation WHERE alive = 1 AND from_block_id IN ({yer})",
-            idler).fetchall():
-        iliskiler.setdefault((r["from_block_id"], r["property_short_id"]), []).append(
+            f" FROM association_relation WHERE alive = 1 AND from_block_id IN ({placeholders})",
+            ids_list).fetchall():
+        relations.setdefault((r["from_block_id"], r["property_short_id"]), []).append(
             r["to_block_id"])
 
-    ziyaret: dict[str, int] = {}
-    if any(isinstance(t, dict) and t.get("type") == "last_visited_time" for t in sema.values()):
+    visit: dict[str, int] = {}
+    if any(isinstance(t, dict) and t.get("type") == "last_visited_time" for t in table_schema.values()):
         for r in conn.execute(f"SELECT block_id, last_visited FROM page_visit WHERE user_id = ?"
-                              f" AND block_id IN ({yer})", [_kullanici_id(), *idler]).fetchall():
-            ziyaret[r["block_id"]] = r["last_visited"]
+                              f" AND block_id IN ({placeholders})", [_user_id(), *ids_list]).fetchall():
+            visit[r["block_id"]] = r["last_visited"]
 
-    kapaklar: dict[str, str] = {}
+    covers: dict[str, str] = {}
     for r in conn.execute(
             f"SELECT parent_id, format FROM block WHERE type = 'image' AND alive = 1"
-            f" AND parent_id IN ({yer}) ORDER BY created_time", idler).fetchall():
-        kaynak = _coz(r["format"], {}).get("display_source")
-        if kaynak and r["parent_id"] not in kapaklar:
-            kapaklar[r["parent_id"]] = kaynak
+            f" AND parent_id IN ({placeholders}) ORDER BY created_time", ids_list).fetchall():
+        source = _resolve(r["format"], {}).get("display_source")
+        if source and r["parent_id"] not in covers:
+            covers[r["parent_id"]] = source
 
-    satirlar = []
-    for b in satir_bloklari:
-        blok = _blok(b)
-        kayit = dict(degerler.get(b["id"], {}))
-        for kisa, tanim in sema.items():
-            if not isinstance(tanim, dict):
+    rows = []
+    for b in row_blocks:
+        block = _block(b)
+        record = dict(values_list.get(b["id"], {}))
+        for short, definition in table_schema.items():
+            if not isinstance(definition, dict):
                 continue
-            tip = tanim.get("type")
-            if tip == "title":
-                kayit[kisa] = _baslik(blok)
-            elif tip == "relation":
-                kayit[kisa] = iliskiler.get((b["id"], kisa), [])
-            elif tip == "created_time":
-                kayit[kisa] = _iso(b["created_time"])
-            elif tip == "last_edited_time":
-                kayit[kisa] = _iso(b["last_edited_time"])
-            elif tip == "last_visited_time":
-                kayit[kisa] = _iso(ziyaret.get(b["id"]))
-            elif tip == "created_by":
-                kayit[kisa] = b["created_by_id"]
-            elif tip == "last_edited_by":
-                kayit[kisa] = b["last_edited_by_id"]
-            elif tip == "unique_id":
-                onek = str(tanim.get("prefix") or "").strip()
-                kayit[kisa] = f"{onek}-{sira_no.get(b['id'], 0)}" if onek else sira_no.get(b["id"], 0)
-        for kisa, tanim in sema.items():
-            if isinstance(tanim, dict) and tanim.get("type") == "rollup":
-                kayit[kisa] = _rollup(conn, tanim, iliskiler.get((b["id"], tanim.get("relation")), []))
-        ad_ile = {t.get("name", k): _formul_degeri(t, kayit.get(k))
-                  for k, t in sema.items() if isinstance(t, dict)}
-        for kisa, tanim in sema.items():
-            if isinstance(tanim, dict) and tanim.get("type") == "formula":
+            type = definition.get("type")
+            if type == "title":
+                record[short] = _title(block)
+            elif type == "relation":
+                record[short] = relations.get((b["id"], short), [])
+            elif type == "created_time":
+                record[short] = _iso(b["created_time"])
+            elif type == "last_edited_time":
+                record[short] = _iso(b["last_edited_time"])
+            elif type == "last_visited_time":
+                record[short] = _iso(visit.get(b["id"]))
+            elif type == "created_by":
+                record[short] = b["created_by_id"]
+            elif type == "last_edited_by":
+                record[short] = b["last_edited_by_id"]
+            elif type == "unique_id":
+                prefix = str(definition.get("prefix") or "").strip()
+                record[short] = f"{prefix}-{order_no.get(b['id'], 0)}" if prefix else order_no.get(b["id"], 0)
+        for short, definition in table_schema.items():
+            if isinstance(definition, dict) and definition.get("type") == "rollup":
+                record[short] = _rollup(conn, definition, relations.get((b["id"], definition.get("relation")), []))
+        label_with = {t.get("name", k): _formula_value(t, record.get(k))
+                  for k, t in table_schema.items() if isinstance(t, dict)}
+        for short, definition in table_schema.items():
+            if isinstance(definition, dict) and definition.get("type") == "formula":
                 try:
-                    kayit[kisa] = formul.degerlendir(
-                        tanim.get("formula", ""), lambda ad: ad_ile.get(ad), b["id"])
-                except formul.FormulHatasi as e:
-                    kayit[kisa] = f"#HATA: {e}"
-                ad_ile[tanim.get("name", kisa)] = formul.tarih_coz(kayit[kisa])                     if isinstance(kayit[kisa], str) and formul._TARIH_RE.fullmatch(kayit[kisa][:16]) else kayit[kisa]
-        satirlar.append({
+                    record[short] = formula.evaluate(
+                        definition.get("formula", ""), lambda ad: label_with.get(ad), b["id"])
+                except formula.FormulaError as e:
+                    record[short] = f"#ERROR: {e}"
+                label_with[definition.get("name", short)] = formula.resolve_date(record[short])                     if isinstance(record[short], str) and formula._DATE_RE.fullmatch(record[short][:16]) else record[short]
+        rows.append({
             "id": b["id"],
-            "kapak": blok["format"].get("page_cover") or kapaklar.get(b["id"]),
-            "ikon": blok["format"].get("page_icon"),
-            "baslik": _baslik(blok),
-            "degerler": kayit,
-            "olusturma": b["created_time"],
-            "hatirlatici": blok["format"].get("hatirlatici") or None,
+            "cover": block["format"].get("page_cover") or covers.get(b["id"]),
+            "icon": block["format"].get("page_icon"),
+            "title": _title(block),
+            "values": record,
+            "created": b["created_time"],
+            "reminder": block["format"].get("reminder") or None,
         })
-    return satirlar
+    return rows
 
 
-@api.get("/collection/<koleksiyon_id>/view/<gorunum_id>")
-def koleksiyon_gorunumu(koleksiyon_id: str, gorunum_id: str):
-    conn = baglanti()
-    kol = conn.execute(
-        "SELECT * FROM collection WHERE id = ? AND alive = 1", (koleksiyon_id,)).fetchone()
-    if kol is None:
-        return jsonify({"hata": "koleksiyon yok"}), 404
-    gorunum = conn.execute(
-        "SELECT * FROM collection_view WHERE id = ? AND alive = 1", (gorunum_id,)).fetchone()
-    if gorunum is None:
-        return jsonify({"hata": "görünüm yok"}), 404
+@api.get("/collection/<collection_id>/view/<view_id>")
+def collection_view(collection_id: str, view_id: str):
+    conn = connection()
+    column = conn.execute(
+        "SELECT * FROM collection WHERE id = ? AND alive = 1", (collection_id,)).fetchone()
+    if column is None:
+        return jsonify({"error": "Collection not found"}), 404
+    view = conn.execute(
+        "SELECT * FROM collection_view WHERE id = ? AND alive = 1", (view_id,)).fetchone()
+    if view is None:
+        return jsonify({"error": "View not found"}), 404
 
-    sema = _coz(kol["schema"], {})
-    satirlar = _koleksiyon_satirlari(conn, kol, sema)
+    table_schema = _resolve(column["schema"], {})
+    rows = _collection_rows(conn, column, table_schema)
 
-    gformat = _coz(gorunum["format"], {})
-    sonuc = sorgu.calistir(satirlar, _coz(gorunum["query2"], {}),
-                           gformat.get("chart", {}) if gorunum["type"] == "chart" else None, sema)
-    if gorunum["type"] == "dashboard":
-        # gosterge paneli: gorunumun filtresi geneldir, moduller onun ustune kendi filtrelerini ekler
-        duz = [s for grp in sonuc["gruplar"] for s in grp["satirlar"]]
-        sonuc["pano"] = sorgu.pano(duz, sema, (gformat.get("dashboard") or {}).get("moduller") or [])
+    gformat = _resolve(view["format"], {})
+    result = query.run(rows, _resolve(view["query2"], {}),
+                           gformat.get("chart", {}) if view["type"] == "chart" else None, table_schema)
+    if view["type"] == "dashboard":
+        # dashboard: the view's filter is global; modules add their own filters on top of it
+        plain = [s for grp in result["gruplar"] for s in grp["rows"]]
+        result["board"] = query.board(plain, table_schema, (gformat.get("dashboard") or {}).get("modules") or [])
     return jsonify({
-        "koleksiyon": {
-            "id": kol["id"], "name": kol["name"], "icon": kol["icon"],
-            "schema": sema, "parent_id": kol["parent_id"], "format": _coz(kol["format"], {}),
+        "collection": {
+            "id": column["id"], "name": column["name"], "icon": column["icon"],
+            "schema": table_schema, "parent_id": column["parent_id"], "format": _resolve(column["format"], {}),
         },
-        "gorunum": {
-            "id": gorunum["id"], "type": gorunum["type"], "name": gorunum["name"],
-            "format": _coz(gorunum["format"], {}),
-            "query2": _coz(gorunum["query2"], {}),
+        "view": {
+            "id": view["id"], "type": view["type"], "name": view["name"],
+            "format": _resolve(view["format"], {}),
+            "query2": _resolve(view["query2"], {}),
         },
-        "gorunumler": [
+        "view_list": [
             {"id": r["id"], "type": r["type"], "name": r["name"]}
             for r in conn.execute(
                 "SELECT id, type, name FROM collection_view"
                 " WHERE parent_id = ? AND alive = 1 ORDER BY created_time",
-                (gorunum["parent_id"],)).fetchall()
+                (view["parent_id"],)).fetchall()
         ],
-        **sonuc,
-        **({"onizlemeler": _onizlemeler(conn, [s["id"] for grp in sonuc["gruplar"] for s in grp["satirlar"]][:100])}
-           if gorunum["type"] == "feed" else {}),
+        **result,
+        **({"onizlemeler": _previews(conn, [s["id"] for grp in result["gruplar"] for s in grp["rows"]][:100])}
+           if view["type"] == "feed" else {}),
     })
 
 
-def _onizlemeler(conn, satir_idleri: list[str]) -> dict:
-    """Feed gorunumu: her satir sayfasinin ilk bloklarindan kisa metin + ilk resim."""
-    sonuc: dict[str, dict] = {}
-    for sid in satir_idleri:
+def _previews(conn, row_ids: list[str]) -> dict:
+    """Feed view: short text and the first image from the first blocks of each row page."""
+    result: dict[str, dict] = {}
+    for sid in row_ids:
         r = conn.execute("SELECT content FROM block WHERE id = ?", (sid,)).fetchone()
-        icerik = _coz(r["content"], []) if r else []
-        satirlar, resim = [], None
-        for cid in icerik[:12]:
+        content = _resolve(r["content"], []) if r else []
+        rows, image = [], None
+        for cid in content[:12]:
             c = conn.execute("SELECT type, properties, format, alive FROM block WHERE id = ?", (cid,)).fetchone()
             if c is None or not c["alive"]:
                 continue
-            if c["type"] == "image" and not resim:
-                resim = _coz(c["format"], {}).get("display_source")
+            if c["type"] == "image" and not image:
+                image = _resolve(c["format"], {}).get("display_source")
                 continue
-            metin = "".join(p[0] for p in (_coz(c["properties"], {}).get("title") or []) if p and isinstance(p[0], str))
-            if metin.strip():
-                onek = {"bulleted_list": "• ", "numbered_list": "• ", "todo": "☐ ", "quote": "│ "}.get(c["type"], "")
-                satirlar.append({"tip": c["type"], "metin": onek + metin[:300]})
-            if len(satirlar) >= 6:
+            text = "".join(p[0] for p in (_resolve(c["properties"], {}).get("title") or []) if p and isinstance(p[0], str))
+            if text.strip():
+                prefix = {"bulleted_list": "• ", "numbered_list": "• ", "todo": "☐ ", "quote": "│ "}.get(c["type"], "")
+                rows.append({"type": c["type"], "text": prefix + text[:300]})
+            if len(rows) >= 6:
                 break
-        sonuc[sid] = {"satirlar": satirlar, "resim": resim}
-    return sonuc
+        result[sid] = {"rows": rows, "image": image}
+    return result
 
 
-@api.get("/senkron/<blok_id>")
-def senkron_kullanim(blok_id: str):
-    """Senkron blogun (transclusion_container) hangi sayfalarda kullanildigi."""
-    conn = baglanti()
-    onbellek: dict = {}
-    kullanim = []
-    kaynak_sayfa = _icindeki_sayfa(conn, blok_id, onbellek)
+@api.get("/sync/<block_id>")
+def sync_usage(block_id: str):
+    """Which pages use the synced block (transclusion_container)."""
+    conn = connection()
+    cache: dict = {}
+    usage = []
+    source_page = _inner_page(conn, block_id, cache)
     for r in conn.execute(
             "SELECT id FROM block WHERE type = 'transclusion_reference' AND alive = 1"
-            " AND moved_to_trash = 0 AND format LIKE ?", (f'%"{blok_id}"%',)).fetchall():
-        sayfa_id = _icindeki_sayfa(conn, r["id"], onbellek)
-        if sayfa_id:
-            s = conn.execute("SELECT * FROM block WHERE id = ?", (sayfa_id,)).fetchone()
-            kullanim.append({"blok_id": r["id"], "sayfa_id": sayfa_id, "baslik": _baslik(_blok(s)) or "Adsız"})
-    kaynak = conn.execute("SELECT * FROM block WHERE id = ?", (kaynak_sayfa,)).fetchone() if kaynak_sayfa else None
-    return jsonify({"kaynak_sayfa": kaynak_sayfa, "kaynak_baslik": _baslik(_blok(kaynak)) if kaynak else None,
-                    "kullanim": kullanim})
+            " AND moved_to_trash = 0 AND format LIKE ?", (f'%"{block_id}"%',)).fetchall():
+        page_id = _inner_page(conn, r["id"], cache)
+        if page_id:
+            s = conn.execute("SELECT * FROM block WHERE id = ?", (page_id,)).fetchone()
+            usage.append({"block_id": r["id"], "page_id": page_id, "title": _title(_block(s)) or "Untitled"})
+    source = conn.execute("SELECT * FROM block WHERE id = ?", (source_page,)).fetchone() if source_page else None
+    return jsonify({"source_page": source_page, "source_title": _title(_block(source)) if source else None,
+                    "usage": usage})
 
 
-@api.get("/konum-ara")
-def konum_ara():
-    """Place ozelligi / harita gorunumu: OpenStreetMap Nominatim ile adres arama.
-    Yalnizca kullanici arama kutusuna yazip aradiginda cagrilir."""
+@api.get("/location-search")
+def location_search():
+    """Place property / map view: OpenStreetMap Nominatim address search.
+    Called only when the user types into the search box and searches."""
     import urllib.parse
     import urllib.request
     q = (request.args.get("q") or "").strip()[:200]
@@ -799,1098 +799,1100 @@ def konum_ara():
         return jsonify([])
     url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
         {"q": q, "format": "jsonv2", "limit": 6})
-    istek_ = urllib.request.Request(url, headers={"User-Agent": f"Potion/{__version__}"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"Potion/{__version__}"})
     try:
-        with urllib.request.urlopen(istek_, timeout=8) as y:
-            veri = json.loads(y.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=8) as y:
+            data = json.loads(y.read().decode("utf-8"))
     except (OSError, ValueError) as e:
-        return jsonify({"hata": f"konum servisine ulasilamadi: {e}"}), 502
-    return jsonify([{"ad": v.get("display_name", ""), "lat": float(v["lat"]), "lon": float(v["lon"])}
-                    for v in veri if "lat" in v and "lon" in v])
+        return jsonify({"error": f"Could not reach location service: {e}"}), 502
+    return jsonify([{"name": v.get("display_name", ""), "lat": float(v["lat"]), "lon": float(v["lon"])}
+                    for v in data if "lat" in v and "lon" in v])
 
 
-@api.post("/formul/dene")
-def formul_dene():
-    """Formul duzenleyicisinin canli onizlemesi: ilk satirlarda sonucu ya da hatayi dondurur."""
-    govde = request.get_json(silent=True) or {}
-    kaynak = str(govde.get("formula", ""))[:4000]
-    conn = baglanti()
-    kol = conn.execute("SELECT * FROM collection WHERE id = ? AND alive = 1",
-                       (str(govde.get("kid", "")),)).fetchone()
-    if kol is None:
-        return jsonify({"hata": "koleksiyon yok"}), 404
+@api.post("/formula/try")
+def try_formula():
+    """Live preview of the formula editor: returns the result or the error for the first rows."""
+    body = request.get_json(silent=True) or {}
+    source = str(body.get("formula", ""))[:4000]
+    conn = connection()
+    column = conn.execute("SELECT * FROM collection WHERE id = ? AND alive = 1",
+                       (str(body.get("collection_id", "")),)).fetchone()
+    if column is None:
+        return jsonify({"error": "Collection not found"}), 404
     try:
-        formul.ayristir(kaynak) if kaynak.strip() else None
-    except formul.FormulHatasi as e:
-        return jsonify({"hata": str(e), "sonuclar": []})
-    sema = dict(_coz(kol["schema"], {}))
-    kisa = str(govde.get("kisa") or "__onizleme__")
-    eski = sema.get(kisa) if isinstance(sema.get(kisa), dict) else {"name": "Önizleme"}
-    sema[kisa] = {**eski, "type": "formula", "formula": kaynak}
-    satirlar = _koleksiyon_satirlari(conn, kol, sema)[:5]
-    return jsonify({"hata": None, "sonuclar": [
-        {"baslik": s["baslik"] or "Adsız", "deger": s["degerler"].get(kisa)} for s in satirlar]})
+        formula.parse_formula(source) if source.strip() else None
+    except formula.FormulaError as e:
+        return jsonify({"error": str(e), "results": []})
+    table_schema = dict(_resolve(column["schema"], {}))
+    short = str(body.get("short") or "__onizleme__")
+    old = table_schema.get(short) if isinstance(table_schema.get(short), dict) else {"name": "Preview"}
+    table_schema[short] = {**old, "type": "formula", "formula": source}
+    rows = _collection_rows(conn, column, table_schema)[:5]
+    return jsonify({"error": None, "results": [
+        {"title": s["title"] or "Untitled", "value": s["values"].get(short)} for s in rows]})
 
 
-@api.get("/formul/fonksiyonlar")
-def formul_fonksiyonlari():
-    return jsonify(formul.FONKSIYON_ADLARI)
+@api.get("/formula/functions")
+def formula_functions():
+    return jsonify(formula.FUNCTION_NAMES)
 
 
-@api.post("/masaustu/one-gel")
-def masaustu_one_gel():
-    """Ikinci acilan ornek bu ornegin penceresini one getirir."""
-    beklenen = current_app.config.get("ORNEK_BELIRTECI")
-    if not beklenen or request.headers.get("X-Ornek-Belirteci") != beklenen:
+@api.post("/desktop/bring-front")
+def desktop_bring_front():
+    """A second launch brings the existing window to the front."""
+    expected = current_app.config.get("ORNEK_BELIRTECI")
+    if not expected or request.headers.get("X-Sample-Token") != expected:
         abort(403)
-    sayfa = (request.get_json(silent=True) or {}).get("sayfa")
-    sayfa = sayfa if isinstance(sayfa, str) and masaustu._SAYFA_RE.match(sayfa) else None
-    if masaustu.pencere_one_getir:
-        masaustu.pencere_one_getir(sayfa)
-    return jsonify({"tamam": True})
+    page = (request.get_json(silent=True) or {}).get("page")
+    page = page if isinstance(page, str) and desktop._PAGE_RE.match(page) else None
+    if desktop.window_bring_front:
+        desktop.window_bring_front(page)
+    return jsonify({"done": True})
 
 
-@api.get("/masaustu")
-def masaustu_durumu():
+@api.get("/desktop")
+def desktop_status():
     return jsonify({
-        "windows": masaustu.windows_mu(),
-        "exe": masaustu.exe_yolu() is not None,
-        "baslangicta_ac": masaustu.baslangicta_ac_durumu(),
-        "protokol": masaustu.protokol_kayitli_mi(),
-        "protokol_adi": masaustu.PROTOKOL,
+        "windows": desktop.is_windows(),
+        "exe": desktop.exe_path() is not None,
+        "start_at_login": desktop.open_at_startup_status(),
+        "protokol": desktop.protocol_registered(),
+        "protocol_name": desktop.PROTOCOL,
     })
 
 
-@api.post("/masaustu")
-def masaustu_ayarla():
-    govde = request.get_json(silent=True) or {}
+@api.post("/desktop")
+def desktop_set():
+    body = request.get_json(silent=True) or {}
     try:
-        if "baslangicta_ac" in govde:
-            masaustu.baslangicta_ac(bool(govde["baslangicta_ac"]))
-        if "protokol" in govde:
-            masaustu.protokol_kaydet(bool(govde["protokol"]))
+        if "start_at_login" in body:
+            desktop.open_at_startup(bool(body["start_at_login"]))
+        if "protokol" in body:
+            desktop.protocol_register(bool(body["protokol"]))
     except (RuntimeError, OSError) as e:
-        return jsonify({"hata": str(e)}), 400
-    return masaustu_durumu()
+        return jsonify({"error": str(e)}), 400
+    return desktop_status()
 
 
-@api.get("/koleksiyonlar")
-def koleksiyon_listesi():
-    conn = baglanti()
-    satirlar = conn.execute(
+@api.get("/collections")
+def collection_list():
+    conn = connection()
+    rows = conn.execute(
         "SELECT c.id, c.name, c.icon, c.schema, c.parent_id FROM collection c"
         " JOIN block b ON b.id = c.parent_id"
         " WHERE c.alive = 1 AND b.alive = 1 AND b.moved_to_trash = 0"
         " ORDER BY c.created_time").fetchall()
-    return jsonify([{"id": r["id"], "name": r["name"] or "Adsız", "icon": r["icon"],
-                     "schema": _coz(r["schema"], {}), "parent_id": r["parent_id"]}
-                    for r in satirlar])
+    return jsonify([{"id": r["id"], "name": r["name"] or "Untitled", "icon": r["icon"],
+                     "schema": _resolve(r["schema"], {}), "parent_id": r["parent_id"]}
+                    for r in rows])
 
 
-# arama
+# search
 
-ZAMAN_ARALIKLARI = {"today": 1, "the_past_week": 7, "the_past_month": 31, "the_past_year": 366}
-SIRALAMALAR = {
-    "alaka": "rank", "yeni": "b.last_edited_time DESC", "eski": "b.last_edited_time ASC",
-    "olusturma": "b.created_time DESC",
+TIME_RANGES = {"today": 1, "the_past_week": 7, "the_past_month": 31, "the_past_year": 366}
+SORTS = {
+    "alaka": "rank", "new": "b.last_edited_time DESC", "old": "b.last_edited_time ASC",
+    "created": "b.created_time DESC",
 }
 
 
-def _aralik_esigi(ad: str | None) -> int | None:
-    """'the_past_week' gibi bir adi milisaniye esigine cevirir; 'today' gunun basidir."""
-    if ad not in ZAMAN_ARALIKLARI:
+def _range_threshold(ad: str | None) -> int | None:
+    """Converts names such as 'the_past_week' to a millisecond threshold; 'today' is the start of the day."""
+    if ad not in TIME_RANGES:
         return None
     if ad == "today":
         g = time.localtime()
         return int(time.mktime((g.tm_year, g.tm_mon, g.tm_mday, 0, 0, 0, 0, 0, -1)) * 1000)
-    return db.simdi() - ZAMAN_ARALIKLARI[ad] * 86400000
+    return db.now() - TIME_RANGES[ad] * 86400000
 
 
-@api.get("/ara")
-def ara():
-    """Tam metin arama. Filtreler: ata sayfa, olusturan, olusturma / duzenleme tarihi,
-    yalniz basliklar, cop ve siralama (sira)."""
+@api.get("/search")
+def search_text():
+    """Full-text search. Filters: parent page, creator, creation / edit date,
+    titles only, trash, and sort order."""
     a = request.args
-    sorgu_metni = (a.get("q") or "").strip()
-    tip_suzgec = a.get("tip")
-    sadece_baslik = a.get("baslik") == "1"
-    cop = a.get("cop") == "1"
-    ata = a.get("ata") or None
-    kim = a.get("kim") or None
-    olusturma = _aralik_esigi(a.get("olusturma"))
-    duzenleme = _aralik_esigi(a.get("duzenleme"))
-    sira = a.get("sira") if a.get("sira") in SIRALAMALAR else "alaka"
-    filtre_var = any([sadece_baslik, cop, ata, kim, olusturma, duzenleme])
-    if not sorgu_metni and not filtre_var:
+    query_text = (a.get("q") or "").strip()
+    type_filter = a.get("type")
+    title_only = a.get("title") == "1"
+    trash = a.get("trash") == "1"
+    ancestor = a.get("ancestor") or None
+    who = a.get("who") or None
+    created_range = _range_threshold(a.get("created"))
+    edit = _range_threshold(a.get("edit"))
+    order = a.get("order") if a.get("order") in SORTS else "alaka"
+    has_filter = any([title_only, trash, ancestor, who, created_range, edit])
+    if not query_text and not has_filter:
         return jsonify([])
 
-    kosul = ["b.alive = 1", "b.moved_to_trash = ?"]
-    parametre: list = [1 if cop else 0]
-    if tip_suzgec:
-        kosul.append("b.type = ?"); parametre.append(tip_suzgec)
-    if sadece_baslik or not sorgu_metni:
-        kosul.append("b.type IN ('page', 'collection_view_page') AND b.is_template = 0")
-    if kim:
-        kosul.append("b.created_by_id = ?"); parametre.append(kim)
-    if olusturma:
-        kosul.append("b.created_time >= ?"); parametre.append(olusturma)
-    if duzenleme:
-        kosul.append("b.last_edited_time >= ?"); parametre.append(duzenleme)
-    conn = baglanti()
+    condition = ["b.alive = 1", "b.moved_to_trash = ?"]
+    parameter: list = [1 if trash else 0]
+    if type_filter:
+        condition.append("b.type = ?"); parameter.append(type_filter)
+    if title_only or not query_text:
+        condition.append("b.type IN ('page', 'collection_view_page') AND b.is_template = 0")
+    if who:
+        condition.append("b.created_by_id = ?"); parameter.append(who)
+    if created_range:
+        condition.append("b.created_time >= ?"); parameter.append(created_range)
+    if edit:
+        condition.append("b.last_edited_time >= ?"); parameter.append(edit)
+    conn = connection()
     try:
-        if sorgu_metni:
-            satirlar = conn.execute(
+        if query_text:
+            rows = conn.execute(
                 "SELECT f.block_id, b.type, b.parent_id, b.properties, b.format, b.last_edited_time,"
-                " snippet(block_fts, 2, '<mark>', '</mark>', '...', 14) AS parca, rank"
+                " snippet(block_fts, 2, '<mark>', '</mark>', '...', 14) AS part, rank"
                 " FROM block_fts f JOIN block b ON b.id = f.block_id"
-                f" WHERE block_fts MATCH ? AND {' AND '.join(kosul)}"
-                f" ORDER BY {SIRALAMALAR[sira]} LIMIT 200",
-                (_fts_sorgu(sorgu_metni), *parametre)).fetchall()
+                f" WHERE block_fts MATCH ? AND {' AND '.join(condition)}"
+                f" ORDER BY {SORTS[order]} LIMIT 200",
+                (_fts_query(query_text), *parameter)).fetchall()
         else:
-            satirlar = conn.execute(
+            rows = conn.execute(
                 "SELECT b.id AS block_id, b.type, b.parent_id, b.properties, b.format, b.last_edited_time,"
-                " '' AS parca FROM block b"
-                f" WHERE {' AND '.join(kosul)}"
-                f" ORDER BY {SIRALAMALAR[sira] if sira != 'alaka' else 'b.last_edited_time DESC'} LIMIT 200",
-                parametre).fetchall()
+                " '' AS part FROM block b"
+                f" WHERE {' AND '.join(condition)}"
+                f" ORDER BY {SORTS[order] if order != 'alaka' else 'b.last_edited_time DESC'} LIMIT 200",
+                parameter).fetchall()
     except sqlite3.Error as e:
-        return jsonify({"hata": f"arama: {e}"}), 500
-    sonuc, onbellek = [], {}
-    for s in satirlar:
-        sayfa_id = _icindeki_sayfa(conn, s["block_id"], onbellek, cop=cop)
-        if sayfa_id is None:          # bir atasi copte
+        return jsonify({"error": f"search: {e}"}), 500
+    result, cache = [], {}
+    for s in rows:
+        page_id = _inner_page(conn, s["block_id"], cache, trash=trash)
+        if page_id is None:          # an ancestor is in the trash
             continue
-        if ata and ata not in _atalar(conn, s["block_id"], onbellek):
+        if ancestor and ancestor not in _ancestors(conn, s["block_id"], cache):
             continue
-        d = _blok(s)
-        sayfa = onbellek.get(("satir", sayfa_id))
-        sonuc.append({
-            "id": s["block_id"], "tip": s["type"], "parent_id": s["parent_id"],
-            "sayfa_id": sayfa_id,
-            "sayfa_baslik": (_baslik(_blok(sayfa)) if sayfa else "") or "Adsız",
-            "parca": s["parca"], "baslik": _baslik(d) or "Adsız",
-            "ikon": d["format"].get("page_icon"), "duzenleme": s["last_edited_time"],
+        d = _block(s)
+        page = cache.get(("row", page_id))
+        result.append({
+            "id": s["block_id"], "type": s["type"], "parent_id": s["parent_id"],
+            "page_id": page_id,
+            "page_title": (_title(_block(page)) if page else "") or "Untitled",
+            "part": s["part"], "title": _title(d) or "Untitled",
+            "icon": d["format"].get("page_icon"), "edit": s["last_edited_time"],
         })
-        if len(sonuc) >= 50:
+        if len(result) >= 50:
             break
-    return jsonify(sonuc)
+    return jsonify(result)
 
 
-@api.get("/ara/kisiler")
-def arama_kisileri():
-    """Arama penceresindeki "Olusturan" filtresi icin: sayfa olusturmus kullanicilar."""
-    conn = baglanti()
-    idler = [r[0] for r in conn.execute(
+@api.get("/search/people")
+def search_people():
+    """Returns users who created pages for the "Created by" search filter."""
+    conn = connection()
+    ids_list = [r[0] for r in conn.execute(
         "SELECT DISTINCT created_by_id FROM block WHERE alive = 1 AND created_by_id IS NOT NULL"
         " AND type IN ('page', 'collection_view_page') LIMIT 100").fetchall()]
-    return jsonify([{"id": i, "ad": _kullanici_adi(i)} for i in idler])
+    return jsonify([{"id": i, "name": _username(i)} for i in ids_list])
 
 
-def _atalar(conn, blok_id: str, onbellek: dict) -> list[str]:
-    """Blogun kendisi dahil ust zinciri (en fazla 30 adim)."""
-    zincir, gecerli = [], blok_id
-    while gecerli and len(zincir) < 30:
-        zincir.append(gecerli)
-        anahtar = ("satir", gecerli)
-        if anahtar not in onbellek:
-            onbellek[anahtar] = conn.execute(
+def _ancestors(conn, block_id: str, cache: dict) -> list[str]:
+    """The block itself and its ancestor chain (up to 30 steps)."""
+    chain, valid = [], block_id
+    while valid and len(chain) < 30:
+        chain.append(valid)
+        keyword = ("row", valid)
+        if keyword not in cache:
+            cache[keyword] = conn.execute(
                 "SELECT id, type, properties, format, parent_id, parent_table,"
-                " alive, moved_to_trash FROM block WHERE id = ?", (gecerli,)).fetchone()
-        r = onbellek[anahtar]
+                " alive, moved_to_trash FROM block WHERE id = ?", (valid,)).fetchone()
+        r = cache[keyword]
         if r is None or r["parent_table"] != "block":
             break
-        gecerli = r["parent_id"]
-    return zincir
+        valid = r["parent_id"]
+    return chain
 
 
-SAYFA_TIPLERI = ("page", "collection_view_page")
+PAGE_TYPES = ("page", "collection_view_page")
 
 
-def _icindeki_sayfa(conn, blok_id: str, onbellek: dict, cop: bool = False):
-    """Blogu iceren en yakin sayfayi bulur. Yol uzerinde copteki ya da
-    silinmis bir blok varsa None doner (cop aramasinda copteki bloklar gecerli)."""
-    gecerli, kalkan = blok_id, 0
-    while gecerli and kalkan < 20:
-        anahtar = ("satir", gecerli)
-        if anahtar not in onbellek:
-            onbellek[anahtar] = conn.execute(
+def _inner_page(conn, block_id: str, cache: dict, trash: bool = False):
+    """Finds the nearest page that contains the block. Returns None if the path
+    contains a deleted block (trashed blocks are valid in trash search)."""
+    valid, guard = block_id, 0
+    while valid and guard < 20:
+        keyword = ("row", valid)
+        if keyword not in cache:
+            cache[keyword] = conn.execute(
                 "SELECT id, type, properties, format, parent_id, parent_table,"
-                " alive, moved_to_trash FROM block WHERE id = ?", (gecerli,)).fetchone()
-        r = onbellek[anahtar]
-        if r is None or not r["alive"] or (r["moved_to_trash"] and not cop):
+                " alive, moved_to_trash FROM block WHERE id = ?", (valid,)).fetchone()
+        r = cache[keyword]
+        if r is None or not r["alive"] or (r["moved_to_trash"] and not trash):
             return None
-        if r["type"] in SAYFA_TIPLERI:
+        if r["type"] in PAGE_TYPES:
             return r["id"]
         if r["parent_table"] == "space":
             return r["id"]
-        gecerli, kalkan = r["parent_id"], kalkan + 1
+        valid, guard = r["parent_id"], guard + 1
     return None
 
 
-def _fts_sorgu(ham: str) -> str:
-    """Kullanici girdisini FTS5 sozdizimine sokmadan prefix aramasi olarak kacirir."""
-    temiz = "".join(c if c.isalnum() or c.isspace() else " " for c in ham)
-    kelimeler = [k for k in temiz.split() if k][:8]
-    if not kelimeler:
+def _fts_query(raw: str) -> str:
+    """Escapes user input as a prefix search without putting it into FTS5 syntax."""
+    clean = "".join(c if c.isalnum() or c.isspace() else " " for c in raw)
+    words = [k for k in clean.split() if k][:8]
+    if not words:
         return '""'
-    return " ".join(f'"{k}"*' for k in kelimeler)
+    return " ".join(f'"{k}"*' for k in words)
 
 
-# favori / cop
+# favorite / trash
 
-@api.post("/favori/<blok_id>")
-def favori_degistir(blok_id: str):
-    conn = baglanti()
-    blok = conn.execute(
-        "SELECT space_id FROM block WHERE id = ?", (blok_id,)).fetchone()
-    if blok is None:
-        return jsonify({"hata": "blok yok"}), 404
-    var = conn.execute("SELECT id FROM follow WHERE user_id = ? AND block_id = ?",
-                       (KULLANICI, blok_id)).fetchone()
+@api.post("/favorite/<block_id>")
+def toggle_favorite(block_id: str):
+    conn = connection()
+    block = conn.execute(
+        "SELECT space_id FROM block WHERE id = ?", (block_id,)).fetchone()
+    if block is None:
+        return jsonify({"error": "Block not found"}), 404
+    existing = conn.execute("SELECT id FROM follow WHERE user_id = ? AND block_id = ?",
+                       (USER, block_id)).fetchone()
     with conn:
-        if var:
-            conn.execute("DELETE FROM follow WHERE id = ?", (var["id"],))
+        if existing:
+            conn.execute("DELETE FROM follow WHERE id = ?", (existing["id"],))
         else:
             conn.execute(
                 "INSERT INTO follow(id, space_id, user_id, block_id, created_time)"
                 " VALUES(?,?,?,?,?)",
-                (db.yeni_id(), blok["space_id"], KULLANICI, blok_id, db.simdi()))
-    return jsonify({"favori": var is None})
+                (db.new_id(), block["space_id"], USER, block_id, db.now()))
+    return jsonify({"favorite": existing is None})
 
 
-@api.get("/cop")
-def cop_listesi():
-    satirlar = baglanti().execute(
+@api.get("/trash")
+def trash_list():
+    rows = connection().execute(
         "SELECT id, type, properties, format, trashed_time, parent_id, parent_table FROM block"
         " WHERE moved_to_trash = 1 AND alive = 1 ORDER BY trashed_time DESC LIMIT 100"
     ).fetchall()
-    return jsonify([{"id": s["id"], "tip": s["type"],
-                     "baslik": _baslik(_blok(s)) or "Adsız",
-                     "ikon": _blok(s)["format"].get("page_icon"),
-                     "silinme": s["trashed_time"],
+    return jsonify([{"id": s["id"], "type": s["type"],
+                     "title": _title(_block(s)) or "Untitled",
+                     "icon": _block(s)["format"].get("page_icon"),
+                     "trashedAt": s["trashed_time"],
                      "parent_id": s["parent_id"], "parent_table": s["parent_table"]}
-                    for s in satirlar])
+                    for s in rows])
 
 
-@api.delete("/cop/<blok_id>")
-def kalici_sil(blok_id: str):
-    conn = baglanti()
+@api.delete("/trash/<block_id>")
+def purge(block_id: str):
+    conn = connection()
     with conn:
-        alt = conn.execute(
-            "WITH RECURSIVE agac(id) AS (SELECT id FROM block WHERE id = ?"
-            " UNION ALL SELECT b.id FROM block b JOIN agac a ON b.parent_id = a.id)"
-            " SELECT id FROM agac", (blok_id,)).fetchall()
-        for r in alt:
+        below = conn.execute(
+            "WITH RECURSIVE tree_ids(id) AS (SELECT id FROM block WHERE id = ?"
+            " UNION ALL SELECT b.id FROM block b JOIN tree_ids a ON b.parent_id = a.id)"
+            " SELECT id FROM tree_ids", (block_id,)).fetchall()
+        for r in below:
             conn.execute("DELETE FROM block_fts WHERE block_id = ?", (r["id"],))
             conn.execute("DELETE FROM block_property_value WHERE parent_id = ?", (r["id"],))
             conn.execute("DELETE FROM block WHERE id = ?", (r["id"],))
-    return jsonify({"ok": True, "silinen": len(alt)})
+    return jsonify({"ok": True, "deleted": len(below)})
 
 
-# yorum
+# comment
 
-@api.get("/yorum/<blok_id>")
-def yorumlar(blok_id: str):
-    conn = baglanti()
-    tartismalar = conn.execute(
+@api.get("/comment/<block_id>")
+def comments(block_id: str):
+    conn = connection()
+    discussions = conn.execute(
         "SELECT * FROM discussion WHERE parent_id = ? AND alive = 1"
-        " ORDER BY created_time", (blok_id,)).fetchall()
-    sonuc = []
-    for t in tartismalar:
-        yorum_satirlari = conn.execute(
+        " ORDER BY created_time", (block_id,)).fetchall()
+    result = []
+    for t in discussions:
+        comment_rows = conn.execute(
             "SELECT * FROM comment WHERE parent_id = ? AND alive = 1"
             " ORDER BY created_time", (t["id"],)).fetchall()
-        yorum_listesi = []
-        for y in yorum_satirlari:
-            tepkiler = conn.execute(
+        comment_list = []
+        for y in comment_rows:
+            reactions = conn.execute(
                 "SELECT emoji, COUNT(*) n FROM reaction WHERE parent_id = ?"
                 " GROUP BY emoji", (y["id"],)).fetchall()
-            yorum_listesi.append({
-                "id": y["id"], "metin": _coz(y["text"], []),
-                "yazan": y["created_by_id"], "zaman": y["created_time"],
-                "tepkiler": {r["emoji"]: r["n"] for r in tepkiler},
+            comment_list.append({
+                "id": y["id"], "text": _resolve(y["text"], []),
+                "yazan": y["created_by_id"], "time": y["created_time"],
+                "tepkiler": {r["emoji"]: r["n"] for r in reactions},
             })
-        sonuc.append({
+        result.append({
             "id": t["id"], "cozuldu": bool(t["resolved"]),
-            "baglam": t["context"], "yorumlar": yorum_listesi,
+            "context": t["context"], "comments": comment_list,
         })
-    return jsonify(sonuc)
+    return jsonify(result)
 
 
-@api.post("/tepki/<yorum_id>")
-def tepki(yorum_id: str):
-    govde = request.get_json(silent=True) or {}
-    emoji = (govde.get("emoji") or "").strip()[:8]
+@api.post("/reaction/<comment_id>")
+def reaction(comment_id: str):
+    body = request.get_json(silent=True) or {}
+    emoji = (body.get("emoji") or "").strip()[:8]
     if not emoji:
-        return jsonify({"hata": "emoji gerekli"}), 400
-    conn = baglanti()
-    y = conn.execute("SELECT space_id FROM comment WHERE id = ?", (yorum_id,)).fetchone()
+        return jsonify({"error": "Emoji is required"}), 400
+    conn = connection()
+    y = conn.execute("SELECT space_id FROM comment WHERE id = ?", (comment_id,)).fetchone()
     if y is None:
-        return jsonify({"hata": "yorum yok"}), 404
-    var = conn.execute(
+        return jsonify({"error": "Comment not found"}), 404
+    existing = conn.execute(
         "SELECT id FROM reaction WHERE parent_id = ? AND emoji = ? AND user_id = ?",
-        (yorum_id, emoji, KULLANICI)).fetchone()
+        (comment_id, emoji, USER)).fetchone()
     with conn:
-        if var:
-            conn.execute("DELETE FROM reaction WHERE id = ?", (var["id"],))
+        if existing:
+            conn.execute("DELETE FROM reaction WHERE id = ?", (existing["id"],))
         else:
             conn.execute(
                 "INSERT INTO reaction(id, space_id, parent_id, emoji, user_id,"
                 " created_time) VALUES(?,?,?,?,?,?)",
-                (db.yeni_id(), y["space_id"], yorum_id, emoji, KULLANICI, db.simdi()))
-    return jsonify({"eklendi": var is None})
+                (db.new_id(), y["space_id"], comment_id, emoji, USER, db.now()))
+    return jsonify({"added": existing is None})
 
 
-# disa aktarma
+# export aktarma
 
-def _markdown(conn, blok_id: str, derinlik=0) -> str:
+def _markdown(conn, block_id: str, depth=0) -> str:
     b = conn.execute(
         "SELECT * FROM block WHERE id = ? AND alive = 1 AND moved_to_trash = 0",
-        (blok_id,)).fetchone()
-    if b is None or derinlik > 12:
+        (block_id,)).fetchone()
+    if b is None or depth > 12:
         return ""
-    d = _blok(b)
-    metin = _baslik(d)
-    girinti = "  " * max(0, derinlik - 1)
-    tip = d["type"]
-    satir = {
-        "page": f"# {metin}", "heading1": f"# {metin}", "heading2": f"## {metin}",
-        "heading3": f"### {metin}", "heading4": f"#### {metin}", "bulleted_list": f"{girinti}- {metin}",
-        "numbered_list": f"{girinti}1. {metin}",
-        "todo": f"{girinti}- [{'x' if d['format'].get('checked') else ' '}] {metin}",
-        "quote": f"> {metin}", "divider": "---",
-        "code": f"```{d['format'].get('code_language', '')}\n{metin}\n```",
-        "callout": f"> {d['format'].get('page_icon', '')} {metin}",
-        "equation": f"$$\n{metin}\n$$",
-        "toggle": f"{girinti}- {metin}",
-        "alias": f"[↗ Sayfaya baglanti](potion://{(d['format'].get('alias_pointer') or {}).get('id', '')})",
-        "drawing": f"[Çizim: {len((d['format'].get('cizim') or {}).get('cizgiler', []))} çizgi]",
-    }.get(tip, metin)
+    d = _block(b)
+    text = _title(d)
+    indent_value = "  " * max(0, depth - 1)
+    type = d["type"]
+    row = {
+        "page": f"# {text}", "heading1": f"# {text}", "heading2": f"## {text}",
+        "heading3": f"### {text}", "heading4": f"#### {text}", "bulleted_list": f"{indent_value}- {text}",
+        "numbered_list": f"{indent_value}1. {text}",
+        "todo": f"{indent_value}- [{'x' if d['format'].get('checked') else ' '}] {text}",
+        "quote": f"> {text}", "divider": "---",
+        "code": f"```{d['format'].get('code_language', '')}\n{text}\n```",
+        "callout": f"> {d['format'].get('page_icon', '')} {text}",
+        "equation": f"$$\n{text}\n$$",
+        "toggle": f"{indent_value}- {text}",
+        "alias": f"[↗ Pageya connection](potion://{(d['format'].get('alias_pointer') or {}).get('id', '')})",
+        "drawing": f"[Drawing: {len((d['format'].get('drawing') or {}).get('strokes', []))} lines]",
+    }.get(type, text)
 
-    parcalar = [satir] if satir.strip() else []
+    chunks = [row] if row.strip() else []
     for cid in d["content"]:
-        alt = _markdown(conn, cid, derinlik + 1)
-        if alt:
-            parcalar.append(alt)
-    return "\n\n".join(parcalar) if tip in ("page",) else "\n".join(parcalar)
+        below = _markdown(conn, cid, depth + 1)
+        if below:
+            chunks.append(below)
+    return "\n\n".join(chunks) if type in ("page",) else "\n".join(chunks)
 
 
-@api.get("/disa-aktar/<blok_id>.md")
-def disa_aktar_md(blok_id: str):
-    icerik = _markdown(baglanti(), blok_id)
-    return Response(icerik, mimetype="text/markdown; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="{blok_id}.md"'})
+@api.get("/export/<block_id>.md")
+def export_md(block_id: str):
+    content = _markdown(connection(), block_id)
+    return Response(content, mimetype="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{block_id}.md"'})
 
 
-# Istemcide uretilen dosyalar (HTML disa aktarma) icin kisa omurlu indirme deposu.
-# Masaustu penceresi blob: indirmesini her zaman desteklemedigi icin dosya sunucudan indirilir.
-_GECICI: dict[str, tuple[float, str, bytes]] = {}
-_GECICI_KILIT = threading.Lock()
-GECICI_OMUR = 300
-GECICI_AZAMI = 32 * 1024 * 1024
+# Short-lived download store for files generated on the client (HTML export).
+# The desktop window does not always support blob downloads, so the file is downloaded from the server.
+_TEMP: dict[str, tuple[float, str, bytes]] = {}
+_TEMP_LOCK = threading.Lock()
+TEMP_LIFETIME = 300
+TEMP_MAX = 32 * 1024 * 1024
 
 
-@api.post("/disa-aktar/gecici")
-def gecici_dosya_yukle():
-    govde = request.get_json(silent=True) or {}
-    icerik = govde.get("icerik")
-    if not isinstance(icerik, str) or not icerik:
-        return jsonify({"hata": "içerik gerekli"}), 400
-    veri = icerik.encode("utf-8")
-    if len(veri) > GECICI_AZAMI:
-        return jsonify({"hata": "dosya çok büyük"}), 413
-    ad = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(govde.get("ad") or "disa-aktarma.html")).strip(" .")[:100] or "disa-aktarma.html"
+@api.post("/export/temp")
+def temp_file_upload():
+    body = request.get_json(silent=True) or {}
+    content = body.get("content")
+    if not isinstance(content, str) or not content:
+        return jsonify({"error": "Content is required"}), 400
+    data = content.encode("utf-8")
+    if len(data) > TEMP_MAX:
+        return jsonify({"error": "File is too large"}), 413
+    ad = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(body.get("name") or "export-aktarma.html")).strip(" .")[:100] or "export-aktarma.html"
     if not ad.lower().endswith((".html", ".htm")):
         ad += ".html"
-    anahtar = db.yeni_id()
-    simdi = time.time()
-    with _GECICI_KILIT:
-        for k in [k for k, (t, _, _) in _GECICI.items() if simdi - t > GECICI_OMUR]:
-            del _GECICI[k]
-        while len(_GECICI) >= 20:   # en fazla 20 bekleyen dosya; en eskisi atilir
-            del _GECICI[min(_GECICI, key=lambda k: _GECICI[k][0])]
-        _GECICI[anahtar] = (simdi, ad, veri)
-    return jsonify({"url": f"/api/disa-aktar/gecici/{anahtar}"})
+    keyword = db.new_id()
+    now = time.time()
+    with _TEMP_LOCK:
+        for k in [k for k, (t, _, _) in _TEMP.items() if now - t > TEMP_LIFETIME]:
+            del _TEMP[k]
+        while len(_TEMP) >= 20:   # at most 20 pending files; the oldest one is removed
+            del _TEMP[min(_TEMP, key=lambda k: _TEMP[k][0])]
+        _TEMP[keyword] = (now, ad, data)
+    return jsonify({"url": f"/api/export/temp/{keyword}"})
 
 
-@api.get("/disa-aktar/gecici/<anahtar>")
-def gecici_dosya_indir(anahtar: str):
-    with _GECICI_KILIT:
-        kayit = _GECICI.pop(anahtar, None)
-    if kayit is None or time.time() - kayit[0] > GECICI_OMUR:
+@api.get("/export/temp/<keyword>")
+def temp_file_download(keyword: str):
+    with _TEMP_LOCK:
+        record = _TEMP.pop(keyword, None)
+    if record is None or time.time() - record[0] > TEMP_LIFETIME:
         abort(404)
     from urllib.parse import quote
-    return Response(kayit[2], mimetype="text/html; charset=utf-8",
-                    headers={"Content-Disposition": f"attachment; filename=\"disa-aktarma.html\"; filename*=UTF-8''{quote(kayit[1])}",
+    return Response(record[2], mimetype="text/html; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=\"export-aktarma.html\"; filename*=UTF-8''{quote(record[1])}",
                              "X-Content-Type-Options": "nosniff"})
 
 
-@api.post("/onizleme")
-def yer_imi_onizleme():
-    """Yer imi icin baslik, aciklama, kapak ve simge getirir."""
+@api.post("/preview")
+def bookmark_preview():
+    """Gets title, description, cover, and icon for a bookmark."""
     url = (request.get_json(silent=True) or {}).get("url")
     if not isinstance(url, str) or not url.strip():
-        return jsonify({"hata": "url gerekli"}), 400
+        return jsonify({"error": "URL is required"}), 400
     try:
-        return jsonify(onizleme.onizle(url))
-    except onizleme.OnizlemeHatasi as e:
-        return jsonify({"hata": str(e)}), 422
+        return jsonify(preview.preview_page(url))
+    except preview.previewHatasi as e:
+        return jsonify({"error": str(e)}), 422
 
 
-@api.get("/disa-aktar/<space_id>.zip")
-def disa_aktar_zip(space_id: str):
-    conn = baglanti()
+@api.get("/export/<space_id>.zip")
+def export_zip(space_id: str):
+    conn = connection()
     s = conn.execute("SELECT pages FROM space WHERE id = ?", (space_id,)).fetchone()
     if s is None:
-        return jsonify({"hata": "space yok"}), 404
-    tampon = io.BytesIO()
-    with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as z:
-        for pid in _coz(s["pages"], []):
+        return jsonify({"error": "Workspace not found"}), 404
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for pid in _resolve(s["pages"], []):
             b = conn.execute("SELECT properties FROM block WHERE id = ?", (pid,)).fetchone()
             if b is None:
                 continue
-            ad = (_baslik(_blok(b)) or pid)[:60]
+            ad = (_title(_block(b)) or pid)[:60]
             ad = "".join(c for c in ad if c.isalnum() or c in " -_") or pid
             z.writestr(f"{ad}.md", _markdown(conn, pid))
-    tampon.seek(0)
-    return Response(tampon.read(), mimetype="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="calisma-alani.zip"'})
+    buffer.seek(0)
+    return Response(buffer.read(), mimetype="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="workspace.zip"'})
 
 
-@api.get("/disa-aktar/collection/<koleksiyon_id>.csv")
-def disa_aktar_csv(koleksiyon_id: str):
+@api.get("/export/collection/<collection_id>.csv")
+def export_csv(collection_id: str):
     import csv
-    conn = baglanti()
-    kol = conn.execute("SELECT * FROM collection WHERE id = ?", (koleksiyon_id,)).fetchone()
-    if kol is None:
-        return jsonify({"hata": "koleksiyon yok"}), 404
-    sema = _coz(kol["schema"], {})
-    sirali = list(sema.items())
-    cikti = io.StringIO()
-    yazici = csv.writer(cikti)
-    yazici.writerow([t.get("name", k) for k, t in sirali])
+    conn = connection()
+    column = conn.execute("SELECT * FROM collection WHERE id = ?", (collection_id,)).fetchone()
+    if column is None:
+        return jsonify({"error": "Collection not found"}), 404
+    table_schema = _resolve(column["schema"], {})
+    sorted_flag = list(table_schema.items())
+    output_value = io.StringIO()
+    writer_obj = csv.writer(output_value)
+    writer_obj.writerow([t.get("name", k) for k, t in sorted_flag])
 
-    for satir in _koleksiyon_satirlari(conn, kol, sema):
-        hucreler = []
-        for k, _t in sirali:
-            v = satir["degerler"].get(k)
+    for row in _collection_rows(conn, column, table_schema):
+        cells = []
+        for k, _t in sorted_flag:
+            v = row["values"].get(k)
             if isinstance(v, list):
-                hucreler.append(", ".join(map(str, v)))
+                cells.append(", ".join(map(str, v)))
             elif isinstance(v, float) and v.is_integer():
-                hucreler.append(str(int(v)))
+                cells.append(str(int(v)))
             else:
-                hucreler.append("" if v is None else str(v))
-        yazici.writerow(hucreler)
-    return Response(cikti.getvalue(), mimetype="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="{koleksiyon_id}.csv"'})
+                cells.append("" if v is None else str(v))
+        writer_obj.writerow(cells)
+    return Response(output_value.getvalue(), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{collection_id}.csv"'})
 
 
 
-# sayfa listesi / baglantilar
+# page list / links
 
-@api.get("/sayfalar")
-def sayfa_listesi():
-    """Iliski ve @bahsetme seciciler icin duz sayfa listesi."""
+@api.get("/pages")
+def page_list():
+    """Plain page list for relation and @mention pickers."""
     q = (request.args.get("q") or "").strip().lower()
-    satirlar = baglanti().execute(
+    rows = connection().execute(
         "SELECT id, type, properties, format, collection_id, parent_id FROM block"
         " WHERE alive = 1 AND moved_to_trash = 0"
         " AND type IN ('page', 'collection_view_page')"
         " ORDER BY last_edited_time DESC LIMIT 500").fetchall()
-    sonuc = []
-    for r in satirlar:
-        d = _blok(r)
-        baslik = _baslik(d) or "Adsız"
-        if q and q not in baslik.lower():
+    result = []
+    for r in rows:
+        d = _block(r)
+        title = _title(d) or "Untitled"
+        if q and q not in title.lower():
             continue
-        sonuc.append({"id": r["id"], "baslik": baslik, "ikon": d["format"].get("page_icon"),
-                      "koleksiyon": r["collection_id"] if r["type"] == "page" else None})
-    return jsonify(sonuc[:80])
+        result.append({"id": r["id"], "title": title, "icon": d["format"].get("page_icon"),
+                      "collection": r["collection_id"] if r["type"] == "page" else None})
+    return jsonify(result[:80])
 
 
-@api.get("/geri-baglantilar/<blok_id>")
-def geri_baglantilar(blok_id: str):
-    """Bu sayfayi @bahseden bloklar. Bahsetme bicimi: ["\u2023", [["p", "<id>"]]]"""
-    conn = baglanti()
-    satirlar = conn.execute(
+@api.get("/backlinks/<block_id>")
+def back_links(block_id: str):
+    """Blocks that @mention this page. Mention format: ["‣", [["p", "<id>"]]]"""
+    conn = connection()
+    rows = conn.execute(
         "SELECT id FROM block WHERE alive = 1 AND moved_to_trash = 0"
         " AND id != ? AND instr(properties, ?) > 0 LIMIT 100",
-        (blok_id, blok_id)).fetchall()
-    sonuc, onbellek, gorulen = [], {}, set()
-    for r in satirlar:
-        sayfa_id = _icindeki_sayfa(conn, r["id"], onbellek)
-        if not sayfa_id or sayfa_id == blok_id or sayfa_id in gorulen:
+        (block_id, block_id)).fetchall()
+    result, cache, seen = [], {}, set()
+    for r in rows:
+        page_id = _inner_page(conn, r["id"], cache)
+        if not page_id or page_id == block_id or page_id in seen:
             continue
-        gorulen.add(sayfa_id)
-        sayfa = onbellek.get(("satir", sayfa_id))
-        sonuc.append({"id": sayfa_id,
-                      "baslik": (_baslik(_blok(sayfa)) if sayfa else "") or "Adsız",
-                      "ikon": _blok(sayfa)["format"].get("page_icon") if sayfa else None})
-    return jsonify(sonuc)
+        seen.add(page_id)
+        page = cache.get(("row", page_id))
+        result.append({"id": page_id,
+                      "title": (_title(_block(page)) if page else "") or "Untitled",
+                      "icon": _block(page)["format"].get("page_icon") if page else None})
+    return jsonify(result)
 
 
-@api.get("/bildirim")
-def bildirimler():
-    """Gelen kutusu: istegi yapan kullanicinin bildirimleri (yerel pencere ya da agdaki kisi)."""
-    satirlar = baglanti().execute(
+@api.get("/notification")
+def notifications():
+    """Inbox: the requesting user's notifications (the local window or a person on the network)."""
+    rows = connection().execute(
         "SELECT * FROM notification WHERE user_id = ? ORDER BY created_time DESC LIMIT 80",
-        (_kullanici_id(),)).fetchall()
-    return jsonify([{"id": r["id"], "tip": r["type"], "veri": _coz(r["payload"], {}),
-                     "okundu": bool(r["read"]), "zaman": r["created_time"]} for r in satirlar])
+        (_user_id(),)).fetchall()
+    return jsonify([{"id": r["id"], "type": r["type"], "data": _resolve(r["payload"], {}),
+                     "read": bool(r["read"]), "time": r["created_time"]} for r in rows])
 
 
-@api.post("/bildirim/okundu")
-def bildirim_okundu():
-    """Govdede id varsa yalniz o bildirim, yoksa hepsi okundu olur."""
+@api.post("/notification/read")
+def notification_read():
+    """Marks the specified notification as read, or all notifications if no ID is provided."""
     bid = (request.get_json(silent=True) or {}).get("id")
-    with baglanti() as conn:
+    with connection() as conn:
         if isinstance(bid, str) and bid:
-            conn.execute("UPDATE notification SET read = 1 WHERE user_id = ? AND id = ?", (_kullanici_id(), bid))
+            conn.execute("UPDATE notification SET read = 1 WHERE user_id = ? AND id = ?", (_user_id(), bid))
         else:
-            conn.execute("UPDATE notification SET read = 1 WHERE user_id = ?", (_kullanici_id(),))
+            conn.execute("UPDATE notification SET read = 1 WHERE user_id = ?", (_user_id(),))
     return jsonify({"ok": True})
 
 
-@api.get("/kisiler")
-def kisi_listesi():
-    """@bahsetme menusu icin kisiler. Yerel pencere adini burada kaydeder
-    (kisi ozelligine yazilan adla eslesince bildirim bu bilgisayara duser)."""
-    conn = baglanti()
-    if _yerel_istek():
-        bildirim.yerel_ad_kaydet(conn, _kim()[1])
-    cevrimici = [v.get("ad") for v in canli.merkez.varliklar()]
-    return jsonify(bildirim.kisiler(conn, cevrimici))
+@api.get("/people")
+def person_list():
+    """People for the @mention menu. The local window saves its name here
+    (a notification reaches this computer when a name written in a person property matches)."""
+    conn = connection()
+    if _local_request():
+        notification.local_name_save(conn, _who()[1])
+    online = [v.get("name") for v in live.hub.assets()]
+    return jsonify(notification.people(conn, online))
 
 
-# dosya
+# file
 
-IZINLI_UZANTILAR = {
+ALLOWED_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
     ".mp4", ".webm", ".mov", ".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac",
     ".pdf", ".txt", ".md", ".csv", ".zip", ".docx", ".xlsx", ".pptx",
 }
-AZAMI_BOYUT = 50 * 1024 * 1024
+MAX_SIZE = 50 * 1024 * 1024
 
 
-def dosya_klasoru() -> str:
-    k = os.path.join(os.path.dirname(db.veri_yolu()), "dosyalar")
+def file_folder() -> str:
+    k = os.path.join(os.path.dirname(db.data_path()), "dosyalar")
     os.makedirs(k, exist_ok=True)
     return k
 
 
-@api.post("/yukle")
-def dosya_yukle():
-    f = request.files.get("dosya")
+@api.post("/upload")
+def upload_file():
+    f = request.files.get("file")
     if f is None or not f.filename:
-        return jsonify({"hata": "dosya yok"}), 400
-    uzanti = os.path.splitext(f.filename)[1].lower()
-    if uzanti not in IZINLI_UZANTILAR:
-        return jsonify({"hata": f"{uzanti} uzantisina izin yok"}), 400
-    veri = f.read(AZAMI_BOYUT + 1)
-    if len(veri) > AZAMI_BOYUT:
-        return jsonify({"hata": "dosya 50 MB'tan büyük"}), 400
-    ad = db.yeni_id() + uzanti
-    with open(os.path.join(dosya_klasoru(), ad), "wb") as cikti:
-        cikti.write(veri)
-    return jsonify({"url": f"/dosya/{ad}", "ad": f.filename, "boyut": len(veri)})
+        return jsonify({"error": "File is missing"}), 400
+    extension = os.path.splitext(f.filename)[1].lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        return jsonify({"error": f"File extension {extension} is not allowed"}), 400
+    data = f.read(MAX_SIZE + 1)
+    if len(data) > MAX_SIZE:
+        return jsonify({"error": "File exceeds the 50 MB size limit"}), 400
+    ad = db.new_id() + extension
+    with open(os.path.join(file_folder(), ad), "wb") as output_value:
+        output_value.write(data)
+    return jsonify({"url": f"/file/{ad}", "name": f.filename, "size": len(data)})
 
 
-# uygulama
+# application
 
-# satir sablonlari
-@api.get("/koleksiyon/<koleksiyon_id>/sablonlar")
-def sablon_listesi(koleksiyon_id: str):
-    conn = baglanti()
-    kol = conn.execute("SELECT * FROM collection WHERE id = ? AND alive = 1", (koleksiyon_id,)).fetchone()
-    if kol is None:
-        return jsonify({"hata": "koleksiyon yok"}), 404
-    return jsonify({"sablonlar": sablon.listele(conn, kol),
-                    "varsayilan": _coz(kol["format"], {}).get("varsayilan_sablon")})
+# row templates
+@api.get("/collection/<collection_id>/templates")
+def template_list(collection_id: str):
+    conn = connection()
+    column = conn.execute("SELECT * FROM collection WHERE id = ? AND alive = 1", (collection_id,)).fetchone()
+    if column is None:
+        return jsonify({"error": "Collection not found"}), 404
+    return jsonify({"templates": template.list_items(conn, column),
+                    "default": _resolve(column["format"], {}).get("default_template")})
 
 
-@api.post("/koleksiyon/<koleksiyon_id>/sablondan")
-def sablondan_olustur(koleksiyon_id: str):
-    conn = baglanti()
-    sid = (request.get_json(silent=True) or {}).get("sablon")
+@api.post("/collection/<collection_id>/from-template")
+def create_from_template(collection_id: str):
+    conn = connection()
+    sid = (request.get_json(silent=True) or {}).get("template")
     if not isinstance(sid, str):
-        return jsonify({"hata": "sablon gerekli"}), 400
+        return jsonify({"error": "Template is required"}), 400
     r = conn.execute("SELECT collection_id FROM block WHERE id = ? AND is_template = 1", (sid,)).fetchone()
-    if r is None or r["collection_id"] != koleksiyon_id:
-        return jsonify({"hata": "şablon bu veritabanına ait değil"}), 404
+    if r is None or r["collection_id"] != collection_id:
+        return jsonify({"error": "template does not belong to this database"}), 404
     try:
-        yeni, islemler = sablon.sablondan_ops(conn, sid)
-        sonuc = ops.uygula(conn, islemler, user_id=_kullanici_id(), aciklama="şablondan")
-    except ops.OperationHatasi as e:
-        return jsonify({"hata": str(e)}), 400
-    _degisiklik_yayinla(conn, sonuc.get("etkilenen", []), sonuc.get("transaction_id"))
-    return jsonify({"id": yeni, "transaction_id": sonuc["transaction_id"]})
+        new, operations = template.template_ops(conn, sid)
+        result = ops.apply(conn, operations, user_id=_user_id(), description="from template")
+    except ops.OperationError as e:
+        return jsonify({"error": str(e)}), 400
+    _publish_change(conn, result.get("etkilenen", []), result.get("transaction_id"))
+    return jsonify({"id": new, "transaction_id": result["transaction_id"]})
 
 
-_TEKRAR_IS_PARCACIGI = None
+_REPEAT_THREAD = None
 
 
-def _sablon_tekrar_dongusu() -> None:
-    """Tekrarlayan şablonlar: dakikada bir zamanı geleni oluşturur."""
+def _template_repeat_loop() -> None:
+    """Creates recurring templates when their scheduled time arrives, checking once per minute."""
     time.sleep(3)
     while True:
         try:
-            conn = db.baglan()
+            conn = db.connect()
             try:
-                for s in sablon.tekrar_kontrol(conn):
-                    _degisiklik_yayinla(conn, s.get("etkilenen", []), s.get("transaction_id"),
-                                        ("sablon", "Tekrarlayan şablon"))
-                    masaustu.gunluk.info("tekrarlayan şablondan satır: %s", s.get("yeni"))
+                for s in template.repeat_check(conn):
+                    _publish_change(conn, s.get("etkilenen", []), s.get("transaction_id"),
+                                        ("template", "Recurring template"))
+                    desktop.daily_log.info("recurring template row created: %s", s.get("new"))
             finally:
                 conn.close()
-        except Exception:   # dongu olmemeli
-            masaustu.gunluk.exception("tekrarlayan şablon kontrolü")
+        except Exception:
+            # must not loop
+            desktop.daily_log.exception("recurring template check")
         time.sleep(60)
 
 
-def _hatirlatici_dongusu() -> None:
-    """Hatirlaticilar: 20 sn'de bir zamani geleni gelen kutusuna yazar
-    ve acik pencerelere duyurur."""
+def _reminder_loop() -> None:
+    """Reminders: every 20 seconds, writes due reminders to the inbox
+    and announces them to open windows."""
     time.sleep(2)
     while True:
         try:
-            conn = db.baglan()
+            conn = db.connect()
             try:
-                tetiklenen = bildirim.hatirlatici_kontrol(conn)
+                triggered = notification.reminder_check(conn)
             finally:
                 conn.close()
-            if tetiklenen:
-                canli.merkez.yayinla({"tur": "degisti", "istemci": "hatirlatici", "kim": "Hatırlatıcı",
-                                      "bloklar": [], "sayfalar": [], "koleksiyonlar": [], "gorunumler": [],
-                                      "agac": False, "bildirim": True, "hatirlatici": tetiklenen})
-        except Exception:   # dongu olmemeli
-            masaustu.gunluk.exception("hatırlatıcı kontrolü")
+            if triggered:
+                live.hub.publish({"type": "changed", "client": "reminder", "who": "Reminder",
+                                      "bloklar": [], "pages": [], "collections": [], "view_list": [],
+                                      "tree": False, "notification": True, "reminder": triggered})
+        except Exception:
+            # must not loop
+            desktop.daily_log.exception("reminder control")
         time.sleep(20)
 
 
-# zaman makinesi
-@api.get("/surumler/<blok_id>")
-def surum_listesi(blok_id: str):
-    return jsonify(surum.surumler(baglanti(), blok_id))
+# time machine
+@api.get("/versions/<block_id>")
+def version_list(block_id: str):
+    return jsonify(version.versions(connection(), block_id))
 
 
-@api.get("/surum/<blok_id>/<tx_id>")
-def surum_goster(blok_id: str, tx_id: str):
+@api.get("/version/<block_id>/<tx_id>")
+def version_show(block_id: str, tx_id: str):
     try:
-        return jsonify(surum.an_durumu(baglanti(), blok_id, tx_id))
+        return jsonify(version.moment_status(connection(), block_id, tx_id))
     except KeyError as e:
-        return jsonify({"hata": e.args[0]}), 404
+        return jsonify({"error": e.args[0]}), 404
 
 
-@api.post("/surum/<blok_id>/geri-yukle")
-def surum_geri_yukle(blok_id: str):
-    conn = baglanti()
+@api.post("/version/<block_id>/restore-upload")
+def version_restore(block_id: str):
+    conn = connection()
     tx_id = (request.get_json(silent=True) or {}).get("tx")
     if not isinstance(tx_id, str):
-        return jsonify({"hata": "tx gerekli"}), 400
+        return jsonify({"error": "Transaction ID is required"}), 400
     try:
-        islemler = surum.geri_yukleme_ops(conn, blok_id, tx_id)
+        operations = version.restore_ops(conn, block_id, tx_id)
     except KeyError as e:
-        return jsonify({"hata": e.args[0]}), 404
-    if not islemler:
-        return jsonify({"degisen": 0})
+        return jsonify({"error": e.args[0]}), 404
+    if not operations:
+        return jsonify({"changed_count": 0})
     try:
-        sonuc = ops.uygula(conn, islemler, user_id=_kullanici_id(), aciklama="surum:" + tx_id)
-    except ops.OperationHatasi as e:
-        return jsonify({"hata": str(e)}), 400
-    _degisiklik_yayinla(conn, sonuc.get("etkilenen", []), sonuc.get("transaction_id"))
-    return jsonify({"degisen": len(islemler), "transaction_id": sonuc["transaction_id"]})
+        result = ops.apply(conn, operations, user_id=_user_id(), description="version:" + tx_id)
+    except ops.OperationError as e:
+        return jsonify({"error": str(e)}), 400
+    _publish_change(conn, result.get("etkilenen", []), result.get("transaction_id"))
+    return jsonify({"changed_count": len(operations), "transaction_id": result["transaction_id"]})
 
 
-def uygulama_olustur() -> Flask:
-    global _TEKRAR_IS_PARCACIGI
-    uyg = Flask(__name__, static_folder=None)
-    if _TEKRAR_IS_PARCACIGI is None:
-        _TEKRAR_IS_PARCACIGI = threading.Thread(target=_sablon_tekrar_dongusu, name="sablon-tekrar", daemon=True)
-        _TEKRAR_IS_PARCACIGI.start()
-        threading.Thread(target=_hatirlatici_dongusu, name="hatirlatici", daemon=True).start()
-    uyg.json.sort_keys = False   # sema sirasi korunmali (sutun sirasi)
-    uyg.register_blueprint(api)
+def app_create() -> Flask:
+    global _REPEAT_THREAD
+    app_bp = Flask(__name__, static_folder=None)
+    if _REPEAT_THREAD is None:
+        _REPEAT_THREAD = threading.Thread(target=_template_repeat_loop, name="template-repeat", daemon=True)
+        _REPEAT_THREAD.start()
+        threading.Thread(target=_reminder_loop, name="reminder", daemon=True).start()
+    app_bp.json.sort_keys = False   # schema order must be kept (column order)
+    app_bp.register_blueprint(api)
 
-    masaustu.gunluk_kur()
+    desktop.daily_rate()
 
-    @uyg.before_request
-    def ag_erisimi():
-        """Yerel ag paylasimi: 127.0.0.1 disindan gelen her istek davet kodu ister.
-        Masaustu ve paylasim ayarlari yalnizca bu bilgisayardan degistirilebilir."""
+    @app_bp.before_request
+    def network_access():
+        """Local network sharing: any request from outside 127.0.0.1 must provide the invite code.
+        Desktop and sharing settings can only be changed from this computer."""
         if request.remote_addr in ("127.0.0.1", "::1"):
             return None
-        davet = uyg.config.get("DAVET")
-        if not davet:
+        invite = app_bp.config.get("INVITE")
+        if not invite:
             abort(403)
-        verilen = request.args.get("davet")
-        if request.path == "/" and verilen and hmac.compare_digest(verilen, davet):
+        given = request.args.get("invite")
+        if request.path == "/" and given and hmac.compare_digest(given, invite):
             y = redirect("/")
-            y.set_cookie("pn_davet", davet, httponly=True, samesite="Strict")
+            y.set_cookie("pn_invite", invite, httponly=True, samesite="Strict")
             return y
-        if not hmac.compare_digest(request.cookies.get("pn_davet", ""), davet):
-            return Response("Bu çalışma alanına girmek için davet bağlantısı gerekli.", 403,
+        if not hmac.compare_digest(request.cookies.get("pn_invite", ""), invite):
+            return Response("An invitation is required to access this workspace over the network.", 403,
                             mimetype="text/plain; charset=utf-8")
-        if request.path.startswith(("/api/masaustu", "/api/ortak")):
+        if request.path.startswith(("/api/desktop", "/api/team")):
             abort(403)
         return None
 
-    @uyg.get("/")
-    def kok():
+    @app_bp.get("/")
+    def root():
         return send_from_directory(WEB, "index.html")
 
-    @uyg.get("/dosya/<ad>")
-    def yuklenen_dosya(ad: str):
+    @app_bp.get("/file/<ad>")
+    def uploaded_file(ad: str):
         if not re.fullmatch(r"[0-9a-f-]{36}\.[a-z0-9]{1,5}", ad):
             abort(404)
-        return send_from_directory(dosya_klasoru(), ad)
+        return send_from_directory(file_folder(), ad)
 
-    @uyg.get("/<path:dosya>")
-    def varlik(dosya: str):
-        return send_from_directory(WEB, dosya)
+    @app_bp.get("/<path:file>")
+    def presence_file(file: str):
+        return send_from_directory(WEB, file)
 
-    @uyg.teardown_appcontext
-    def kapat(_hata):
+    @app_bp.teardown_appcontext
+    def close(_error):
         conn = g.pop("conn", None)
         if conn is not None:
             conn.close()
 
-    with uyg.app_context():
-        conn = db.baglan()
-        db.kur(conn)
-        from .tohum import ilk_veri
-        ilk_veri(conn)
-        db.fts_onar(conn)
+    with app_bp.app_context():
+        conn = db.connect()
+        db.setup(conn)
+        from .seed import first_data
+        first_data(conn)
+        db.fts_repair(conn)
         conn.close()
-    return uyg
+    return app_bp
 
 
-# grafik gorunumu
+# chart view
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
-@api.get("/graf")
-def graf():
-    """Sayfalar dugum; baglantilar (@bahsetme, sayfa linki), alt sayfa ve iliski ozellikleri kenar."""
-    conn = baglanti()
-    satir_dahil = request.args.get("satirlar") == "1"
-    dugumler: dict[str, dict] = {}
+@api.get("/graph")
+def graph():
+    """Pages are nodes; links (@mention, page links), sub-page and relation properties are edges."""
+    conn = connection()
+    row_included = request.args.get("rows") == "1"
+    nodes: dict[str, dict] = {}
     for r in conn.execute("SELECT * FROM block WHERE alive = 1 AND moved_to_trash = 0 AND is_template = 0"
                           " AND type IN ('page', 'collection_view_page')").fetchall():
-        satir = r["type"] == "page" and bool(r["collection_id"])
-        if satir and not satir_dahil:
+        row = r["type"] == "page" and bool(r["collection_id"])
+        if row and not row_included:
             continue
-        b = _blok(r)
-        dugumler[r["id"]] = {"id": r["id"], "baslik": _baslik(b) or "Adsız", "ikon": b["format"].get("page_icon"),
-                             "tur": "satir" if satir else "db" if r["type"] == "collection_view_page" else "sayfa",
-                             "derece": 0}
-    onbellek: dict = {}
-    kenarlar: dict[tuple, str] = {}
+        b = _block(r)
+        nodes[r["id"]] = {"id": r["id"], "title": _title(b) or "Untitled", "icon": b["format"].get("page_icon"),
+                             "type": "row" if row else "db" if r["type"] == "collection_view_page" else "page",
+                             "degree": 0}
+    cache: dict = {}
+    edges: dict[tuple, str] = {}
 
-    def ekle(a, b, tur):
-        if a and b and a != b and a in dugumler and b in dugumler:
-            anahtar = (a, b) if a < b else (b, a)
-            if anahtar not in kenarlar or tur == "baglanti":
-                kenarlar[anahtar] = tur
+    def add(a, b, type_name):
+        if a and b and a != b and a in nodes and b in nodes:
+            keyword = (a, b) if a < b else (b, a)
+            if keyword not in edges or type_name == "connection":
+                edges[keyword] = type_name
 
-    for kid in list(dugumler):
-        r = onbellek.get(("satir", kid)) or conn.execute("SELECT parent_id, parent_table FROM block WHERE id = ?", (kid,)).fetchone()
+    for node_id in list(nodes):
+        r = cache.get(("row", node_id)) or conn.execute("SELECT parent_id, parent_table FROM block WHERE id = ?", (node_id,)).fetchone()
         if r and r["parent_table"] == "block":
-            ekle(_icindeki_sayfa(conn, r["parent_id"], onbellek), kid, "ebeveyn")
+            add(_inner_page(conn, r["parent_id"], cache), node_id, "parent")
     for r in conn.execute("SELECT id, properties, format FROM block WHERE alive = 1 AND moved_to_trash = 0").fetchall():
-        bulunan = {u for u in _UUID_RE.findall((r["properties"] or "") + (r["format"] or "")) if u in dugumler and u != r["id"]}
-        if bulunan:
-            kaynak = _icindeki_sayfa(conn, r["id"], onbellek)
-            for u in bulunan:
-                ekle(kaynak, u, "baglanti")
+        found = {u for u in _UUID_RE.findall((r["properties"] or "") + (r["format"] or "")) if u in nodes and u != r["id"]}
+        if found:
+            source = _inner_page(conn, r["id"], cache)
+            for u in found:
+                add(source, u, "connection")
     for r in conn.execute("SELECT from_block_id, to_block_id FROM association_relation WHERE alive = 1").fetchall():
-        ekle(r["from_block_id"], r["to_block_id"], "iliski")
-    for (a, b) in kenarlar:
-        dugumler[a]["derece"] += 1
-        dugumler[b]["derece"] += 1
-    return jsonify({"dugumler": list(dugumler.values()),
-                    "kenarlar": [{"a": a, "b": b, "tur": t} for (a, b), t in kenarlar.items()]})
+        add(r["from_block_id"], r["to_block_id"], "relation")
+    for (a, b) in edges:
+        nodes[a]["degree"] += 1
+        nodes[b]["degree"] += 1
+    return jsonify({"nodes": list(nodes.values()),
+                    "edges": [{"a": a, "b": b, "type": t} for (a, b), t in edges.items()]})
 
 
-# sayfa analizi
-def _alt_bloklar(conn, kok_id: str, sinir: int = 3000) -> set[str]:
-    gorulen, yigin = {kok_id}, [kok_id]
-    while yigin and len(gorulen) < sinir:
-        r = conn.execute("SELECT content FROM block WHERE id = ?", (yigin.pop(),)).fetchone()
-        for c in (_coz(r["content"], []) if r else []):
-            if c not in gorulen:
-                gorulen.add(c)
-                yigin.append(c)
-    return gorulen
+# page analysis
+def _child_blocks(conn, root_id: str, limit_value: int = 3000) -> set[str]:
+    seen, stack = {root_id}, [root_id]
+    while stack and len(seen) < limit_value:
+        r = conn.execute("SELECT content FROM block WHERE id = ?", (stack.pop(),)).fetchone()
+        for c in (_resolve(r["content"], []) if r else []):
+            if c not in seen:
+                seen.add(c)
+                stack.append(c)
+    return seen
 
 
-def _kullanici_adi(uid: str | None) -> str:
-    if not uid or uid == KULLANICI:
-        return "Ben (bu bilgisayar)"
-    if uid == otomasyon.OTOMASYON_KULLANICI:
+def _username(uid: str | None) -> str:
+    if not uid or uid == USER:
+        return "Me (this computer)"
+    if uid == automation.AUTOMATION_USER:
         return "⚡ Otomasyon"
-    if uid == "sablon-tekrar":
-        return "🔁 Tekrarlayan şablon"
+    if uid == "template-repeat":
+        return "🔁 Recurring template"
     return uid[3:] if uid.startswith("ag:") else uid
 
 
-@api.get("/analiz/<blok_id>")
-def sayfa_analizi(blok_id: str):
-    conn = baglanti()
-    kok = conn.execute("SELECT * FROM block WHERE id = ?", (blok_id,)).fetchone()
-    if kok is None:
-        return jsonify({"hata": "sayfa yok"}), 404
-    gun_ms = 86_400_000
-    simdi = db.simdi()
-    bas = simdi - 29 * gun_ms
-    gunluk: dict[str, int] = {}
-    kisiler = set()
-    toplam = 0
-    for r in conn.execute("SELECT user_id, zaman FROM page_view_log WHERE block_id = ?", (blok_id,)).fetchall():
-        toplam += 1
-        kisiler.add(r["user_id"])
-        if r["zaman"] >= bas:
+@api.get("/analytics/<block_id>")
+def page_analysis(block_id: str):
+    conn = connection()
+    root = conn.execute("SELECT * FROM block WHERE id = ?", (block_id,)).fetchone()
+    if root is None:
+        return jsonify({"error": "Page not found"}), 404
+    day_ms = 86_400_000
+    now = db.now()
+    begin = now - 29 * day_ms
+    daily_log: dict[str, int] = {}
+    people = set()
+    parse_add = 0
+    for r in conn.execute("SELECT user_id, time FROM page_view_log WHERE block_id = ?", (block_id,)).fetchall():
+        parse_add += 1
+        people.add(r["user_id"])
+        if r["time"] >= begin:
             from datetime import datetime
-            g = datetime.fromtimestamp(r["zaman"] / 1000).strftime("%Y-%m-%d")
-            gunluk[g] = gunluk.get(g, 0) + 1
-    eski = conn.execute("SELECT COALESCE(SUM(visit_count), 0) AS n FROM page_visit WHERE block_id = ?", (blok_id,)).fetchone()["n"]
-    ids = _alt_bloklar(conn, blok_id)
-    duzenleyen: dict[str, dict] = {}
-    duzenleme = 0
+            g = datetime.fromtimestamp(r["time"] / 1000).strftime("%Y-%m-%d")
+            daily_log[g] = daily_log.get(g, 0) + 1
+    old = conn.execute("SELECT COALESCE(SUM(visit_count), 0) AS n FROM page_visit WHERE block_id = ?", (block_id,)).fetchone()["n"]
+    ids = _child_blocks(conn, block_id)
+    editor: dict[str, dict] = {}
+    edit = 0
     for r in conn.execute("SELECT user_id, timestamp, operations FROM transaction_log ORDER BY timestamp DESC LIMIT 5000").fetchall():
         if not ids.intersection(_UUID_RE.findall(r["operations"] or "")):
             continue
-        duzenleme += 1
-        d = duzenleyen.setdefault(r["user_id"] or "", {"kullanici": _kullanici_adi(r["user_id"]), "adet": 0, "son": r["timestamp"]})
-        d["adet"] += 1
+        edit += 1
+        d = editor.setdefault(r["user_id"] or "", {"user": _username(r["user_id"]), "count": 0, "last_time": r["timestamp"]})
+        d["count"] += 1
     from datetime import datetime, timedelta
-    gunler = [(datetime.fromtimestamp(bas / 1000) + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]
+    day_list = [(datetime.fromtimestamp(begin / 1000) + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]
     return jsonify({
-        "goruntulenme": max(toplam, eski), "tekil": len(kisiler) or (1 if eski else 0),
-        "gunluk": [{"gun": g, "adet": gunluk.get(g, 0)} for g in gunler],
-        "duzenleme": duzenleme, "blok_sayisi": len(ids),
-        "duzenleyenler": sorted(duzenleyen.values(), key=lambda x: -x["adet"]),
-        "olusturma": kok["created_time"], "son_duzenleme": kok["last_edited_time"],
-        "olusturan": _kullanici_adi(kok["created_by_id"]),
+        "views": max(parse_add, old), "unique": len(people) or (1 if old else 0),
+        "daily": [{"day": g, "count": daily_log.get(g, 0)} for g in day_list],
+        "edit": edit, "block_count": len(ids),
+        "editors": sorted(editor.values(), key=lambda x: -x["count"]),
+        "created": root["created_time"], "last_edited": root["last_edited_time"],
+        "created_by": _username(root["created_by_id"]),
     })
 
 
-# denetim kaydi
-def _denetim_satirlari(kullanici: str | None, q: str | None, limit: int) -> list[dict]:
-    conn = baglanti()
-    onbellek: dict = {}
-    basliklar: dict[str, str] = {}
-    sonuc = []
+# audit log
+def _audit_rows(user: str | None, q: str | None, limit: int) -> list[dict]:
+    conn = connection()
+    cache: dict = {}
+    headings: dict[str, str] = {}
+    result = []
     for r in conn.execute("SELECT * FROM transaction_log ORDER BY timestamp DESC LIMIT 3000").fetchall():
-        ad = _kullanici_adi(r["user_id"])
-        if kullanici and kullanici != ad:
+        ad = _username(r["user_id"])
+        if user and user != ad:
             continue
-        islemler = _coz(r["operations"], [])
-        sayfalar, komutlar = [], {}
-        for op in islemler[:200]:
-            komut = op.get("command", "?")
-            yol = op.get("path") or []
-            etiket = {"set": "olusturma" if not yol else "duzenleme", "update": "duzenleme",
-                      "listAfter": "ekleme", "listBefore": "ekleme", "listRemove": "kaldirma"}.get(komut, komut)
-            if not yol and komut == "set" and (op.get("args") or {}).get("alive") is False:
-                etiket = "silme"
-            if yol[-1:] == ["alive"] or yol[-1:] == ["moved_to_trash"]:
-                etiket = "silme / geri yükleme"
-            komutlar[etiket] = komutlar.get(etiket, 0) + 1
+        operations = _resolve(r["operations"], [])
+        pages, commands = [], {}
+        for op in operations[:200]:
+            command = op.get("command", "?")
+            path_value = op.get("path") or []
+            tag = {"set": "created" if not path_value else "edited", "update": "edited",
+                      "listAfter": "added", "listBefore": "added", "listRemove": "removed"}.get(command, command)
+            if not path_value and command == "set" and (op.get("args") or {}).get("alive") is False:
+                tag = "deleted"
+            if path_value[-1:] == ["alive"] or path_value[-1:] == ["moved_to_trash"]:
+                tag = "deleted / restored"
+            commands[tag] = commands.get(tag, 0) + 1
             p = op.get("pointer") or {}
             if p.get("table") == "block":
-                s = _icindeki_sayfa(conn, p.get("id"), onbellek)
-                if s and s not in sayfalar:
-                    sayfalar.append(s)
-        for s in sayfalar:
-            if s not in basliklar:
+                s = _inner_page(conn, p.get("id"), cache)
+                if s and s not in pages:
+                    pages.append(s)
+        for s in pages:
+            if s not in headings:
                 b = conn.execute("SELECT * FROM block WHERE id = ?", (s,)).fetchone()
-                basliklar[s] = (_baslik(_blok(b)) if b else "") or "Adsız"
-        kayit = {"zaman": r["timestamp"], "kullanici": ad, "islem": len(islemler),
-                 "ozet": ", ".join(f"{v} {k}" for k, v in komutlar.items()),
-                 "sayfalar": [{"id": s, "baslik": basliklar[s]} for s in sayfalar[:5]],
-                 "geri_alma": bool(r["is_undo"]), "aciklama": r["aciklama"] if r["aciklama"] == "otomasyon" else None}
-        if q and q.lower() not in (kayit["ozet"] + " " + " ".join(x["baslik"] for x in kayit["sayfalar"])).lower():
+                headings[s] = (_title(_block(b)) if b else "") or "Untitled"
+        record = {"time": r["timestamp"], "user": ad, "operation": len(operations),
+                 "summary": ", ".join(f"{v} {k}" for k, v in commands.items()),
+                 "pages": [{"id": s, "title": headings[s]} for s in pages[:5]],
+                 "undo_ops": bool(r["is_undo"]), "description": r["description"] if r["description"] == "automation" else None}
+        if q and q.lower() not in (record["summary"] + " " + " ".join(x["title"] for x in record["pages"])).lower():
             continue
-        sonuc.append(kayit)
-        if len(sonuc) >= limit:
+        result.append(record)
+        if len(result) >= limit:
             break
-    return sonuc
+    return result
 
 
-@api.get("/denetim")
-def denetim_kaydi():
-    if not _yerel_istek():          # denetim kaydini yalniz bu bilgisayardaki kullanici gorur
+@api.get("/audit")
+def audit_record():
+    if not _local_request():          # only the user on this computer can see the audit log
         abort(403)
     try:
         limit = max(1, min(int(request.args.get("limit", "200")), 1000))
     except ValueError:
         limit = 200
-    satirlar = _denetim_satirlari(request.args.get("kullanici") or None, request.args.get("q") or None, limit)
-    kullanicilar = sorted({_kullanici_adi(r["user_id"]) for r in baglanti().execute(
+    rows = _audit_rows(request.args.get("user") or None, request.args.get("q") or None, limit)
+    users = sorted({_username(r["user_id"]) for r in connection().execute(
         "SELECT DISTINCT user_id FROM transaction_log").fetchall()})
-    return jsonify({"kayitlar": satirlar, "kullanicilar": kullanicilar})
+    return jsonify({"records": rows, "users": users})
 
 
-@api.get("/denetim.csv")
-def denetim_csv():
-    if not _yerel_istek():
+@api.get("/audit.csv")
+def audit_csv():
+    if not _local_request():
         abort(403)
     import csv
     from datetime import datetime
-    tampon = io.StringIO()
-    w = csv.writer(tampon)
-    w.writerow(["zaman", "kullanici", "islem_sayisi", "ozet", "sayfalar", "geri_alma"])
-    for k in _denetim_satirlari(request.args.get("kullanici") or None, request.args.get("q") or None, 1000):
-        w.writerow([datetime.fromtimestamp(k["zaman"] / 1000).isoformat(timespec="seconds"), k["kullanici"],
-                    k["islem"], k["ozet"], " | ".join(s["baslik"] for s in k["sayfalar"]), "evet" if k["geri_alma"] else ""])
-    return Response("﻿" + tampon.getvalue(), mimetype="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": "attachment; filename=denetim_kaydi.csv"})
+    buffer = io.StringIO()
+    w = csv.writer(buffer)
+    w.writerow(["time", "user", "operation_count", "summary", "pages", "undo_ops"])
+    for k in _audit_rows(request.args.get("user") or None, request.args.get("q") or None, 1000):
+        w.writerow([datetime.fromtimestamp(k["time"] / 1000).isoformat(timespec="seconds"), k["user"],
+                    k["operation"], k["summary"], " | ".join(s["title"] for s in k["pages"]), "yes" if k["undo_ops"] else ""])
+    return Response("﻿" + buffer.getvalue(), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=audit_log.csv"})
 
 
-# ana sayfa ve genel takvim
-def _yerel_degilse_403():
-    if not _yerel_istek():
+# main page and global calendar
+def _403_if_not_local():
+    if not _local_request():
         abort(403)
 
 
-def _tarih_parcala(deger):
-    """Saklanan tarih degeri -> (baslangic date, bitis date) ya da None."""
+def _split_date(raw_value):
+    """Converts a stored date value into a start date, end date, or None."""
     from datetime import datetime as _dt2
-    t = formul.tarih_coz(deger)
+    t = formula.resolve_date(raw_value)
     if t is None:
         return None
     if isinstance(t, _dt2):
         return t.date(), t.date(), t.strftime("%H:%M") if (t.hour or t.minute) else None
-    bas, son = getattr(t, "bas", None), getattr(t, "son", None)
-    if bas is None:
+    begin, last = getattr(t, "begin", None), getattr(t, "last", None)
+    if begin is None:
         return None
-    return bas.date(), (son or bas).date(), bas.strftime("%H:%M") if (bas.hour or bas.minute) else None
+    return begin.date(), (last or begin).date(), begin.strftime("%H:%M") if (begin.hour or begin.minute) else None
 
 
-def _tarihli_kayitlar(conn, bas, bit, sinir: int = 400) -> list[dict]:
-    """Tum veritabanlarindaki tarih ozelliklerinden [bas, bit] araligina dusen kayitlar."""
-    sonuc = []
+def _dated_records(conn, begin, bit, limit_value: int = 400) -> list[dict]:
+    """Returns records whose date properties fall within the given range across all databases."""
+    result = []
     for k in conn.execute("SELECT c.id, c.name, c.icon, c.schema, c.parent_id FROM collection c"
                           " JOIN block p ON p.id = c.parent_id WHERE c.alive = 1 AND p.alive = 1"
                           " AND p.moved_to_trash = 0").fetchall():
-        sema = _coz(k["schema"], {})
-        tarihler = [kisa for kisa, t in sema.items() if isinstance(t, dict) and t.get("type") == "date"]
-        if not tarihler:
+        table_schema = _resolve(k["schema"], {})
+        dates = [short for short, t in table_schema.items() if isinstance(t, dict) and t.get("type") == "date"]
+        if not dates:
             continue
-        for kisa in tarihler:
+        for short in dates:
             for r in conn.execute(
                     "SELECT b.id, b.properties, b.format, v.property_value FROM block_property_value v"
                     " JOIN block b ON b.id = v.parent_id WHERE b.collection_id = ? AND b.alive = 1"
                     " AND b.moved_to_trash = 0 AND b.is_template = 0 AND v.property_short_id = ?",
-                    (k["id"], kisa)).fetchall():
-                p = _tarih_parcala(_coz(r["property_value"], None))
-                if not p or p[1] < bas or p[0] > bit:
+                    (k["id"], short)).fetchall():
+                p = _split_date(_resolve(r["property_value"], None))
+                if not p or p[1] < begin or p[0] > bit:
                     continue
-                blok = _blok(r)
-                sonuc.append({"id": r["id"], "baslik": _baslik(blok) or "Adsız", "ikon": blok["format"].get("page_icon"),
-                              "tarih": p[0].isoformat(), "bitis": p[1].isoformat() if p[1] != p[0] else None,
-                              "saat": p[2], "db": k["name"] or "Adsız", "db_ikon": k["icon"], "db_id": k["parent_id"],
-                              "ozellik": sema[kisa].get("name", kisa)})
-                if len(sonuc) >= sinir:
-                    return sonuc
-    sonuc.sort(key=lambda x: (x["tarih"], x["saat"] or "99"))
-    return sonuc
+                block = _block(r)
+                result.append({"id": r["id"], "title": _title(block) or "Untitled", "icon": block["format"].get("page_icon"),
+                              "date": p[0].isoformat(), "end": p[1].isoformat() if p[1] != p[0] else None,
+                              "hour": p[2], "db": k["name"] or "Untitled", "db_icon": k["icon"], "db_id": k["parent_id"],
+                              "property": table_schema[short].get("name", short)})
+                if len(result) >= limit_value:
+                    return result
+    result.sort(key=lambda x: (x["date"], x["hour"] or "99"))
+    return result
 
 
-@api.get("/ana-sayfa")
-def ana_sayfa():
-    """Ana sayfa: son ziyaret edilenler, yaklasan tarihler, bekleyen gorevler."""
+@api.get("/main-page")
+def home_page():
+    """Main page: recently visited pages, upcoming dates, and pending tasks."""
     from datetime import date, timedelta
-    conn = baglanti()
-    son = []
+    conn = connection()
+    last = []
     for r in conn.execute(
             "SELECT b.id, b.type, b.properties, b.format, b.collection_id, v.last_visited FROM page_visit v"
             " JOIN block b ON b.id = v.block_id WHERE v.user_id = ? AND b.alive = 1 AND b.moved_to_trash = 0"
-            " ORDER BY v.last_visited DESC LIMIT 12", (_kullanici_id(),)).fetchall():
-        b = _blok(r)
-        son.append({"id": r["id"], "baslik": _baslik(b) or "Adsız", "ikon": b["format"].get("page_icon"),
-                    "kapak": b["format"].get("page_cover"), "tip": r["type"], "satir": r["type"] == "page" and bool(r["collection_id"]),
-                    "zaman": r["last_visited"]})
-    bugun = date.today()
-    yaklasan = _tarihli_kayitlar(conn, bugun - timedelta(days=1), bugun + timedelta(days=14), 60)
-    gorevler = []
+            " ORDER BY v.last_visited DESC LIMIT 12", (_user_id(),)).fetchall():
+        b = _block(r)
+        last.append({"id": r["id"], "title": _title(b) or "Untitled", "icon": b["format"].get("page_icon"),
+                    "cover": b["format"].get("page_cover"), "type": r["type"], "row": r["type"] == "page" and bool(r["collection_id"]),
+                    "time": r["last_visited"]})
+    today_value = date.today()
+    upcoming = _dated_records(conn, today_value - timedelta(days=1), today_value + timedelta(days=14), 60)
+    tasks = []
     for k in conn.execute("SELECT c.id, c.name, c.icon, c.schema FROM collection c JOIN block p ON p.id = c.parent_id"
                           " WHERE c.alive = 1 AND p.alive = 1 AND p.moved_to_trash = 0").fetchall():
-        sema = _coz(k["schema"], {})
-        kutu = next((kisa for kisa, t in sema.items() if isinstance(t, dict) and t.get("type") == "checkbox"), None)
-        if not kutu:
+        table_schema = _resolve(k["schema"], {})
+        box = next((short for short, t in table_schema.items() if isinstance(t, dict) and t.get("type") == "checkbox"), None)
+        if not box:
             continue
         for r in conn.execute(
                 "SELECT b.id, b.properties, b.format FROM block b WHERE b.collection_id = ? AND b.alive = 1"
-                " AND b.type = 'page'"   # veritabani sayfasinin kendisi (collection_view_page) gorev degil
+                " AND b.type = 'page'"   # the database page itself (collection_view_page) is not a task
                 " AND b.moved_to_trash = 0 AND b.is_template = 0 AND NOT EXISTS (SELECT 1 FROM block_property_value v"
                 " WHERE v.parent_id = b.id AND v.property_short_id = ? AND v.property_value = 'true')"
-                " ORDER BY b.created_time DESC LIMIT 6", (k["id"], kutu)).fetchall():
-            b = _blok(r)
-            gorevler.append({"id": r["id"], "baslik": _baslik(b) or "Adsız", "ikon": b["format"].get("page_icon"),
-                             "db": k["name"] or "Adsız", "kutu": kutu})
-        if len(gorevler) >= 12:
+                " ORDER BY b.created_time DESC LIMIT 6", (k["id"], box)).fetchall():
+            b = _block(r)
+            tasks.append({"id": r["id"], "title": _title(b) or "Untitled", "icon": b["format"].get("page_icon"),
+                             "db": k["name"] or "Untitled", "box": box})
+        if len(tasks) >= 12:
             break
-    return jsonify({"son": son, "yaklasan": yaklasan, "gorevler": gorevler[:12]})
+    return jsonify({"last_time": last, "upcoming": upcoming, "task_list": tasks[:12]})
 
 
-@api.get("/takvim")
-def genel_takvim():
+@api.get("/calendar")
+def general_calendar():
     from datetime import date
     try:
-        bas = date.fromisoformat(request.args["bas"])
-        bit = date.fromisoformat(request.args["bit"])
+        begin = date.fromisoformat(request.args["begin"])
+        end = date.fromisoformat(request.args["done"])
     except (KeyError, ValueError):
-        return jsonify({"hata": "bas ve bit YYYY-MM-DD olmalı"}), 400
-    if (bit - bas).days > 62:
-        return jsonify({"hata": "en fazla 62 gün"}), 400
-    return jsonify({"kayitlar": _tarihli_kayitlar(baglanti(), bas, bit)})
+        return jsonify({"error": "Start and end dates must use YYYY-MM-DD format"}), 400
+    if (end - begin).days > 62:
+        return jsonify({"error": "The range can be at most 62 days"}), 400
+    return jsonify({"records": _dated_records(connection(), begin, end)})
 
 
-@api.get("/toplanti/durum")
-def toplanti_durum():
-    _yerel_degilse_403()
-    return jsonify(masaustu.toplanti_durumu())
+@api.get("/meeting/status")
+def meeting_status():
+    _403_if_not_local()
+    return jsonify(desktop.meeting_state())
 
 
-@api.get("/tanilama")
-def tanilama_bilgisi():
-    _yerel_degilse_403()
-    d = masaustu.tanilama(baglanti(), __version__)
-    d["ortak"] = canli.ag_durumu()
+@api.get("/diagnostics")
+def diagnostics_info():
+    _403_if_not_local()
+    d = desktop.diagnostics(connection(), __version__)
+    d["team"] = live.network_status()
     return jsonify(d)
 
 
-@api.get("/tanilama/gunluk.txt")
-def tanilama_gunluk():
-    _yerel_degilse_403()
+@api.get("/diagnostics/daily.txt")
+def diagnostics_log():
+    _403_if_not_local()
     import time as _t
-    d = masaustu.tanilama(baglanti(), __version__)
-    satirlar = ["Potion - tanilama raporu", ""]
+    d = desktop.diagnostics(connection(), __version__)
+    rows = ["Potion - diagnostics raporu", ""]
     for k, v in d.items():
-        if k != "gunluk":
-            satirlar.append(f"{k}: {v}")
-    satirlar += ["", "--- günlük ---"]
-    for g in masaustu.GUNLUK:
-        zaman = _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(g["zaman"] / 1000))
-        satirlar.append(f"{zaman} {g['seviye']:<8} {g['kaynak']}: {g['mesaj']}")
-    return Response("\n".join(satirlar), mimetype="text/plain; charset=utf-8",
-                    headers={"Content-Disposition": 'attachment; filename="potion-tanilama.txt"'})
+        if k != "daily":
+            rows.append(f"{k}: {v}")
+    rows += ["", "--- daily ---"]
+    for g in desktop.DAILY:
+        time_value = _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(g["time"] / 1000))
+        rows.append(f"{time_value} {g['level']:<8} {g['source']}: {g['message']}")
+    return Response("\n".join(rows), mimetype="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="potion-diagnostics.txt"'})
 
 
-@api.post("/masaustu/pencere")
-def masaustu_pencere():
-    _yerel_degilse_403()
-    govde = request.get_json(silent=True) or {}
-    zemin = govde.get("zemin") if govde.get("zemin") in ("mica", "renk") else None
-    koyu = bool(govde["koyu"]) if "koyu" in govde else None
-    return jsonify(masaustu.pencere_efekti(koyu, zemin))
+@api.post("/desktop/window")
+def desktop_window():
+    _403_if_not_local()
+    body = request.get_json(silent=True) or {}
+    background = body.get("background") if body.get("background") in ("mica", "color") else None
+    dark = bool(body["dark"]) if "dark" in body else None
+    return jsonify(desktop.window_effect(dark, background))
 
 
-@api.post("/masaustu/yeniden-baslat")
-def masaustu_yeniden_baslat():
-    _yerel_degilse_403()
-    if not masaustu.pencere_kapat:
-        return jsonify({"hata": "yalnızca masaüstü penceresinde"}), 400
-    masaustu.yeniden_baslat()
-    return jsonify({"tamam": True})
+@api.post("/desktop/restart")
+def desktop_restart():
+    _403_if_not_local()
+    if not desktop.window_close:
+        return jsonify({"error": "This action is only available in the desktop window"}), 400
+    desktop.restart()
+    return jsonify({"done": True})
