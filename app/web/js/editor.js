@@ -25,6 +25,9 @@ export const TYPE_NAMES = {
   page: ['Page', '📄'], drawing: ['Drawing', '✎'],
 };
 
+const MEDIA_MIME = { image: /^image\//, video: /^video\//, audio: /^audio\//, pdf: /^application\/pdf$/ };
+const MEDIA_LABEL = { image: 'image', video: 'video', audio: 'audio', pdf: 'PDF' };
+
 const COMMANDS = [
   { title: 'Basic blocks' },
   { type: 'text', name: 'Text', icon: 'Aa', keyword: 'text plain paragraph', description: 'Plain text block' },
@@ -914,6 +917,12 @@ export class Page {
     file.addEventListener('change', async () => {
       const d = file.files[0];
       if (!d) return;
+      const rule = MEDIA_MIME[b.type];
+      if (rule && !rule.test(d.type) && !(b.type === 'pdf' && /\.pdf$/i.test(d.name))) {
+        notify(`This block accepts ${MEDIA_LABEL[b.type]} files only`, 'error');
+        file.value = '';
+        return;
+      }
       try { const r = await fileLoad(d); save(r.url, { file_name: r.name, file_size: r.size }); }
       catch (e) { notify(e.message, 'error'); }
     });
