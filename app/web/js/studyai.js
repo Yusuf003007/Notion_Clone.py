@@ -36,7 +36,7 @@ const state = {
   draft: '',
   sending: false,
   loading: false,
-  view: 'chat',          // 'chat' | 'summary'
+  view: 'chat',          // 'chat' | 'summary' | 'quiz' | 'plan'
   courses: null,         // Class Notes courses (null until loaded)
   course: null,          // chosen course id
   selected: new Map(),   // note id -> title
@@ -44,6 +44,11 @@ const state = {
   result: null,         // { kind, text, title } after Summarize
   busy: false,
   summaries: { count: 0, list: [] },
+  quizSet: { count: 5, difficulty: 'medium', types: ['multiple_choice', 'true_false', 'short_answer'] },
+  quiz: null,
+  quizTaken: 0,
+  planSet: { minutes: 60, goals: '', subjects: {} },
+  plan: null,
 };
 
 let root = null;
@@ -59,6 +64,7 @@ export async function drawStudyAssistant(holder) {
     state.conversations = list.conversations;
     if (state.conversations.length) await openChat(state.conversations[0].id, false);
     await loadSummaries().catch(() => {});
+    await request('/study/quizzes').then(q => { state.quizTaken = q.taken; }).catch(() => {});
   } catch (e) {
     fail(e);
   } finally {
@@ -186,9 +192,9 @@ function hero() {
       h('p', { class: 'sa-sub', text: 'Summarize, learn, and plan smarter with AI.' }),
       h('div', { class: 'sa-pills' },
         pill('Summarize Notes', null, () => switchView('summary')),
-        pill('Create Quizzes', 'Quiz generator', null),
+        pill('Create Quizzes', null, () => switchView('quiz')),
         pill('Explain Concepts', null, () => prefill('Explain ')),
-        pill('Plan Your Study', 'Study planner', null))));
+        pill('Plan Your Study', null, () => switchView('plan')))));
 }
 
 // A hero button works only when it has an action; otherwise it is disabled and says it is coming.
@@ -207,7 +213,8 @@ function bottomRow() {
 }
 
 function chatColumn() {
-  return h('div', { class: 'sa-column' }, tabs(), state.view === 'summary' ? summaryCard() : chatCard());
+  const body = { summary: summaryCard, quiz: quizCard, plan: planCard }[state.view] || chatCard;
+  return h('div', { class: 'sa-column' }, tabs(), body());
 }
 
 function sideColumn() {
@@ -223,8 +230,8 @@ function tabs() {
   return h('div', { class: 'sa-tabs' },
     tab('Chat', 'chat'),
     tab('Summarizer', 'summary'),
-    soon('Quiz Generator'),
-    soon('Study Planner'));
+    tab('Quiz Generator', 'quiz'),
+    tab('Study Planner', 'plan'));
 }
 
 // ---- chat ---------------------------------------------------------------------------------
@@ -307,16 +314,16 @@ function quickActions() {
     h('h3', { class: 'sa-card-title', text: 'Quick Actions' }),
     h('div', { class: 'sa-quick-grid' },
       card('Summarize Notes', '📝', 'lavender', () => switchView('summary')),
-      card('Create Quiz', '🧩', 'mint', null),
+      card('Create Quiz', '🧩', 'mint', () => switchView('quiz')),
       card('Explain Concept', '💡', 'yellow', () => prefill('Explain ')),
-      card('Plan Study', '🗓️', 'pink', null)));
+      card('Plan Study', '🗓️', 'pink', () => switchView('plan'))));
 }
 
 function studyPlanCard() {
   return h('section', { class: 'sa-card sa-plan' },
     h('h3', { class: 'sa-card-title', text: 'Study Plan Suggestion' }),
-    h('p', { class: 'sa-muted', text: 'No plan yet. A study plan built from your courses and exam dates will appear here.' }),
-    h('p', { class: 'sa-muted sa-small', text: NEXT + '.' }));
+    h('p', { class: 'sa-muted', text: state.plan ? 'You have a plan open in Study Planner.' : 'No plan yet. Create one in Study Planner from your subjects and exam dates.' }),
+    h('button', { class: 'sa-small-button', text: 'Open Study Planner', onclick: () => switchView('plan') }));
 }
 
 function recentChats() {
@@ -348,7 +355,7 @@ function statsRow() {
       stat('💬', String(state.conversations.length), 'Chats', 'lavender'),
       stat('❓', String(questions), 'Questions asked', 'mint'),
       stat('📝', String(state.summaries.count), 'Notes summarized', 'yellow'),
-      stat('🧩', '—', 'Quizzes completed (next stage)', 'pink')));
+      stat('🧩', String(state.quizTaken), 'Quizzes completed', 'pink')));
 }
 
 function quoteCard() {
@@ -389,7 +396,7 @@ async function loadSummaries() {
 
 async function switchView(view) {
   state.view = view;
-  if (view === 'summary' && state.courses === null) {
+  if (view !== 'chat' && state.courses === null) {
     try { await loadCourses(); } catch (e) { fail(e); }
   }
   paint();
@@ -521,6 +528,287 @@ function summaryCard() {
         h('button', { class: 'sa-copy', text: 'Save as Potion page', onclick: () => saveResult() }))));
   }
   return h('section', { class: 'sa-card sa-chat sa-summarizer' }, ...children);
+}
+
+// ---- quiz and study planner -----------------------------------------------------------------
+
+const QUIZ_TYPE_LABEL = { multiple_choice: 'Multiple choice', true_false: 'True / False', short_answer: 'Short answer' };
+const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function notePicker() {
+  if (state.courses === null) return h('p', { class: 'sa-muted', text: 'Loading your courses…' });
+  if (!state.courses.length) return h('p', { class: 'sa-muted', text: 'No courses in Class Notes yet. Add a course and write some notes first.' });
+  const current = state.courses.find(c => c.id === state.course);
+  return h('div', {},
+    h('div', { class: 'sa-chips' }, ...state.courses.map(course => h('button', {
+      class: 'sa-chip' + (state.course === course.id ? ' active' : ''),
+      text: course.title || 'Untitled',
+      onclick: () => { state.course = course.id; paint(); },
+    }))),
+    current ? (current.cocuklar || []).length
+      ? h('div', { class: 'sa-note-list' }, ...current.cocuklar.map(note => h('label', { class: 'sa-note' },
+        h('input', { type: 'checkbox', checked: state.selected.has(note.id) || null,
+          onchange: e => toggleNote(note, e.target.checked) }),
+        h('span', { text: note.title || 'Untitled' }))))
+      : h('p', { class: 'sa-muted', text: 'This course has no notes yet.' })
+      : null);
+}
+
+function quizCard() {
+  return state.quiz ? quizPlay() : quizSetup();
+}
+
+function quizSetup() {
+  const set = state.quizSet;
+  const toggleType = type => {
+    const next = set.types.includes(type) ? set.types.filter(t => t !== type) : [...set.types, type];
+    if (next.length) { set.types = next; paint(); }
+  };
+  const generate = h('button', { class: 'sa-send', text: state.busy ? 'Creating quiz…' : 'Create Quiz', onclick: () => generateQuiz() });
+  generate.disabled = state.busy || state.selected.size === 0 || set.types.length === 0;
+  return h('section', { class: 'sa-card sa-chat sa-summarizer' },
+    h('h3', { class: 'sa-card-title', text: 'Create a quiz from your notes' }),
+    notePicker(),
+    h('div', { class: 'sa-chips' }, ...['easy', 'medium', 'hard'].map(level => h('button', {
+      class: 'sa-chip' + (set.difficulty === level ? ' active' : ''), text: level[0].toUpperCase() + level.slice(1),
+      onclick: () => { set.difficulty = level; paint(); },
+    }))),
+    h('div', { class: 'sa-chips' }, ...[3, 5, 10].map(n => h('button', {
+      class: 'sa-chip' + (set.count === n ? ' active' : ''), text: `${n} questions`,
+      onclick: () => { set.count = n; paint(); },
+    }))),
+    h('div', { class: 'sa-chips' }, ...Object.entries(QUIZ_TYPE_LABEL).map(([type, label]) => h('button', {
+      class: 'sa-chip' + (set.types.includes(type) ? ' active' : ''), text: label, onclick: () => toggleType(type),
+    }))),
+    h('div', { class: 'sa-composer' },
+      h('span', { class: 'sa-muted', text: state.selected.size ? `${state.selected.size} note(s) selected` : 'Select one or more notes.' }),
+      generate));
+}
+
+async function generateQuiz() {
+  if (!state.selected.size || state.busy) return;
+  state.busy = true;
+  paint();
+  try {
+    const text = await selectedNotesText();
+    if (!text.trim()) throw new Error('The selected notes have no text yet.');
+    const set = state.quizSet;
+    const data = await request('/study/quiz', {
+      method: 'POST',
+      body: { text, count: set.count, difficulty: set.difficulty, types: set.types },
+    });
+    const titles = [...state.selected.values()].join(', ');
+    state.quiz = {
+      title: `Quiz: ${titles}`.slice(0, 200),
+      difficulty: data.difficulty,
+      questions: data.questions,
+      answers: {},
+      finished: false,
+      quizId: null,
+    };
+  } catch (e) {
+    fail(e);
+  } finally {
+    state.busy = false;
+    paint();
+  }
+}
+
+const isRight = (question, answer) => (question.type === 'short_answer' ? answer === 'right' : answer === question.answer);
+
+function quizScore() {
+  const q = state.quiz;
+  const correct = q.questions.reduce((n, question, i) => n + (isRight(question, q.answers[i]) ? 1 : 0), 0);
+  return { correct, total: q.questions.length };
+}
+
+function answerQuestion(index, value) {
+  if (state.quiz.answers[index] !== undefined) return;
+  state.quiz.answers[index] = value;
+  paint();
+}
+
+async function finishQuiz() {
+  const q = state.quiz;
+  if (!q.questions.every((_, i) => q.answers[i] !== undefined)) {
+    notify('Answer every question first.', 'error');
+    return;
+  }
+  q.finished = true;
+  const { correct, total } = quizScore();
+  try {
+    if (!q.quizId) {
+      const saved = await request('/study/quizzes', {
+        method: 'POST',
+        body: { title: q.title, difficulty: q.difficulty, questions: q.questions },
+      });
+      q.quizId = saved.id;
+    }
+    await request(`/study/quizzes/${q.quizId}/results`, { method: 'POST', body: { correct, total } });
+    state.quizTaken += 1;
+  } catch (e) {
+    fail(e);
+  }
+  paint();
+}
+
+function retryQuiz() {
+  state.quiz.answers = {};
+  state.quiz.finished = false;
+  paint();
+}
+
+function quizPlay() {
+  const q = state.quiz;
+  const answered = Object.keys(q.answers).length;
+  const children = [
+    h('div', { class: 'sa-card-head' },
+      h('h3', { class: 'sa-card-title', text: q.title }),
+      h('button', { class: 'sa-small-button', text: 'New quiz', onclick: () => { state.quiz = null; paint(); } })),
+    h('p', { class: 'sa-muted', text: `${answered} of ${q.questions.length} answered · ${q.difficulty}` }),
+  ];
+  q.questions.forEach((question, i) => children.push(questionView(question, i)));
+  if (q.finished) {
+    const { correct, total } = quizScore();
+    const percent = total ? Math.round((correct / total) * 100) : 0;
+    children.push(h('div', { class: 'sa-result' },
+      h('h4', { text: `Score: ${percent}%` }),
+      h('p', { text: `${correct} correct · ${total - correct} wrong` }),
+      h('div', { class: 'sa-msg-actions' },
+        h('button', { class: 'sa-copy', text: 'Try again', onclick: () => retryQuiz() }))));
+  } else {
+    const finish = h('button', { class: 'sa-send', text: 'Finish quiz', onclick: () => finishQuiz() });
+    finish.disabled = answered < q.questions.length;
+    children.push(h('div', { class: 'sa-composer' }, finish));
+  }
+  return h('section', { class: 'sa-card sa-chat sa-summarizer' }, ...children);
+}
+
+function questionView(question, index) {
+  const q = state.quiz;
+  const answer = q.answers[index];
+  const locked = answer !== undefined || q.finished;
+  const head = h('p', { class: 'sa-q-text' }, h('span', { class: 'sa-q-type', text: QUIZ_TYPE_LABEL[question.type] + ' · ' }), h('strong', { text: `${index + 1}. ${question.question}` }));
+  if (question.type === 'short_answer') {
+    const reveal = answer !== undefined || q.finished;
+    return h('div', { class: 'sa-q' }, head,
+      reveal
+        ? h('p', { class: 'sa-muted', text: `Model answer: ${question.answer}` })
+        : h('button', { class: 'sa-copy', text: 'Show model answer', onclick: () => { q.revealed = { ...(q.revealed || {}), [index]: true }; paint(); } }),
+      (reveal || (q.revealed && q.revealed[index])) && answer === undefined && !q.finished
+        ? h('div', { class: 'sa-chips' },
+          h('button', { class: 'sa-chip', text: 'I got it', onclick: () => answerQuestion(index, 'right') }),
+          h('button', { class: 'sa-chip', text: 'I need to review', onclick: () => answerQuestion(index, 'wrong') }))
+        : null,
+      answer !== undefined ? h('p', { class: 'sa-feedback', text: answer === 'right' ? 'Marked as got it.' : 'Marked for review.' }) : null,
+      question.explanation ? h('p', { class: 'sa-muted', text: question.explanation }) : null);
+  }
+  const options = question.type === 'true_false' ? ['True', 'False'] : question.options;
+  return h('div', { class: 'sa-q' }, head,
+    h('div', { class: 'sa-options' }, ...options.map(option => {
+      const picked = answer === option;
+      const cls = 'sa-option' + (locked && option === question.answer ? ' correct' : '') + (picked && option !== question.answer ? ' wrong' : '') + (picked ? ' picked' : '');
+      return h('button', { class: cls, text: option, disabled: locked, onclick: () => answerQuestion(index, option) });
+    })),
+    answer !== undefined && !q.finished
+      ? h('p', { class: 'sa-feedback', text: answer === question.answer ? 'Correct ✓' : `Not quite. The answer is: ${question.answer}` })
+      : null,
+    (locked && question.explanation) ? h('p', { class: 'sa-muted', text: question.explanation }) : null);
+}
+
+function planCard() {
+  return state.plan ? planResult() : planSetup();
+}
+
+function planSetup() {
+  const ps = state.planSet;
+  const subjects = state.courses === null ? h('p', { class: 'sa-muted', text: 'Loading your courses…' })
+    : !state.courses.length ? h('p', { class: 'sa-muted', text: 'No courses in Class Notes yet. Add a course there first.' })
+    : h('div', { class: 'sa-subjects' }, ...state.courses.map(course => {
+      const on = ps.subjects[course.id];
+      return h('div', { class: 'sa-subject' },
+        h('button', { class: 'sa-chip' + (on ? ' active' : ''), text: course.title || 'Untitled',
+          onclick: () => { ps.subjects[course.id] = on ? null : { examDate: '', difficulty: 'medium', title: course.title || 'Untitled' }; paint(); } }),
+        on ? h('div', { class: 'sa-subject-fields' },
+          h('label', { class: 'sa-small' }, 'Exam date ',
+            h('input', { type: 'date', value: on.examDate, onchange: e => { on.examDate = e.target.value; } })),
+          h('label', { class: 'sa-small' }, 'Difficulty ',
+            h('select', { onchange: e => { on.difficulty = e.target.value; } },
+              ...['easy', 'medium', 'hard'].map(l => h('option', { value: l, selected: on.difficulty === l || null, text: l })))))
+          : null);
+    }));
+  const chosen = Object.values(ps.subjects).filter(Boolean).length;
+  const generate = h('button', { class: 'sa-send', text: state.busy ? 'Creating plan…' : 'Create Study Plan', onclick: () => generatePlan() });
+  generate.disabled = state.busy || chosen === 0;
+  const goals = h('textarea', { class: 'sa-input', rows: 2, placeholder: 'Goals, e.g. finish chapter 5 before Friday', spellcheck: false });
+  goals.value = ps.goals;
+  goals.addEventListener('input', () => { ps.goals = goals.value; });
+  return h('section', { class: 'sa-card sa-chat sa-summarizer' },
+    h('h3', { class: 'sa-card-title', text: 'Plan your week' }),
+    h('p', { class: 'sa-muted', text: 'Choose your subjects and exam dates. The plan is built from these and your goals.' }),
+    subjects,
+    h('div', { class: 'sa-chips' }, ...[30, 60, 90, 120, 180].map(m => h('button', {
+      class: 'sa-chip' + (ps.minutes === m ? ' active' : ''), text: `${m} min / day`,
+      onclick: () => { ps.minutes = m; paint(); },
+    }))),
+    goals,
+    h('div', { class: 'sa-composer' },
+      h('span', { class: 'sa-muted', text: chosen ? `${chosen} subject(s)` : 'Pick at least one subject.' }), generate));
+}
+
+async function generatePlan() {
+  const ps = state.planSet;
+  const chosen = Object.values(ps.subjects).filter(Boolean);
+  if (!chosen.length || state.busy) return;
+  state.busy = true;
+  paint();
+  try {
+    const lines = [`Today: ${new Date().toISOString().slice(0, 10)}`, 'Subjects:'];
+    chosen.forEach(s => lines.push(`- ${s.title}: exam ${s.examDate || 'date not set'}, difficulty ${s.difficulty}`));
+    lines.push(`Goals: ${ps.goals.trim() || 'none'}`);
+    const data = await request('/study/plan', {
+      method: 'POST',
+      body: { text: lines.join('\n'), minutes_per_day: ps.minutes },
+    });
+    state.plan = data.days;
+  } catch (e) {
+    fail(e);
+  } finally {
+    state.busy = false;
+    paint();
+  }
+}
+
+function planResult() {
+  const grid = h('div', { class: 'sa-plan-grid' }, ...state.plan.map((day, di) => {
+    const total = day.items.reduce((n, item) => n + item.minutes, 0);
+    return h('div', { class: 'sa-plan-day' },
+      h('strong', { text: day.day }),
+      h('span', { class: 'sa-muted sa-small', text: total ? `${total} min` : 'Rest' }),
+      ...day.items.map((item, ii) => h('div', { class: 'sa-plan-item' },
+        h('span', { text: `${item.subject}${item.topic ? ' · ' + item.topic : ''} (${item.minutes} min)` }),
+        h('button', { class: 'sa-chat-del', title: 'Remove', text: '×', onclick: () => { state.plan[di].items.splice(ii, 1); paint(); } }))));
+  }));
+  return h('section', { class: 'sa-card sa-chat sa-summarizer' },
+    h('div', { class: 'sa-card-head' },
+      h('h3', { class: 'sa-card-title', text: 'Your study plan' }),
+      h('button', { class: 'sa-small-button', text: 'New plan', onclick: () => { state.plan = null; paint(); } })),
+    grid,
+    h('div', { class: 'sa-composer' },
+      h('span', { class: 'sa-muted', text: 'You can remove items before saving.' }),
+      h('button', { class: 'sa-send', text: 'Save plan', onclick: () => savePlan() })));
+}
+
+async function savePlan() {
+  try {
+    await request('/study/plans', {
+      method: 'POST',
+      body: { title: `Study plan ${new Date().toISOString().slice(0, 10)}`, days: state.plan },
+    });
+    notify('Study plan saved.', 'success');
+  } catch (e) {
+    fail(e);
+  }
 }
 
 // ---- markdown -----------------------------------------------------------------------------

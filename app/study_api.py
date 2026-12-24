@@ -12,6 +12,7 @@ is configured the endpoints answer 503 and nothing is stored, so no fake reply i
 
 Sending a message spends the user's AI key, so it is limited to requests from this computer.
 """
+import json
 import secrets
 import sqlite3
 import time
@@ -29,6 +30,26 @@ TITLE_CHARS = 60
 DEFAULT_TITLE = "New chat"
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS ai_quizzes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    difficulty TEXT NOT NULL,
+    questions TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_quiz_results (
+    id TEXT PRIMARY KEY,
+    quiz_id TEXT NOT NULL REFERENCES ai_quizzes(id) ON DELETE CASCADE,
+    correct INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_study_plans (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ai_summaries (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -298,6 +319,158 @@ def save_summary():
         )
         conn.commit()
         return jsonify({"id": summary_id}), 201
+    finally:
+        conn.close()
+
+
+def _note_text(data) -> str | None:
+    text = data.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return text.strip()
+
+
+@study_api.post("/quiz")
+def make_quiz():
+    """Generates quiz questions from the note text the page sends. Nothing is saved yet."""
+    _local_only()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    text = _note_text(data)
+    count = data.get("count", 5)
+    difficulty = data.get("difficulty", "medium")
+    types = data.get("types", list(ai.QUIZ_TYPES))
+    if text is None:
+        return _error("Select at least one note with text.", 400)
+    if len(text) > ai.MAX_INPUT_CHARS:
+        return _error(f"The selected notes are too long ({len(text)} characters, max {ai.MAX_INPUT_CHARS}). Select fewer notes.", 413)
+    if not isinstance(count, int) or not 1 <= count <= 10:
+        return _error("Question count must be between 1 and 10.", 400)
+    if difficulty not in ai.QUIZ_DIFFICULTIES:
+        return _error("Unknown difficulty.", 400)
+    if not isinstance(types, list) or not types or any(t not in ai.QUIZ_TYPES for t in types):
+        return _error("Choose at least one question type.", 400)
+    conn = _connection()
+    try:
+        questions = ai.generate_quiz(conn, text, count, difficulty, types)
+    except ai.AINotConnected as e:
+        return jsonify({"error": str(e), "connected": False}), 503
+    except ai.AIError as e:
+        return _error(str(e), 502)
+    finally:
+        conn.close()
+    return jsonify({"difficulty": difficulty, "questions": questions})
+
+
+@study_api.get("/quizzes")
+def list_quizzes():
+    conn = _connection()
+    try:
+        rows = conn.execute(
+            "SELECT q.id, q.title, q.difficulty, q.created_at,"
+            " (SELECT COUNT(*) FROM ai_quiz_results r WHERE r.quiz_id = q.id) AS attempts"
+            " FROM ai_quizzes q ORDER BY q.created_at DESC LIMIT 50"
+        ).fetchall()
+        taken = conn.execute("SELECT COUNT(*) FROM ai_quiz_results").fetchone()[0]
+        return jsonify({"taken": taken, "quizzes": [dict(r) for r in rows]})
+    finally:
+        conn.close()
+
+
+@study_api.post("/quizzes")
+def save_quiz():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    title = data.get("title")
+    difficulty = data.get("difficulty")
+    questions = data.get("questions")
+    if not isinstance(title, str) or not title.strip() or len(title) > 200:
+        return _error("Title is required (max 200 characters).", 400)
+    if difficulty not in ai.QUIZ_DIFFICULTIES:
+        return _error("Unknown difficulty.", 400)
+    if not isinstance(questions, list) or not questions or len(questions) > 20:
+        return _error("Questions are required (1 to 20).", 400)
+    conn = _connection()
+    try:
+        quiz_id = secrets.token_hex(12)
+        conn.execute(
+            "INSERT INTO ai_quizzes (id, title, difficulty, questions, created_at) VALUES (?, ?, ?, ?, ?)",
+            (quiz_id, title.strip(), difficulty, json.dumps(questions, ensure_ascii=False), _now()),
+        )
+        conn.commit()
+        return jsonify({"id": quiz_id}), 201
+    finally:
+        conn.close()
+
+
+@study_api.post("/quizzes/<quiz_id>/results")
+def save_quiz_result(quiz_id: str):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    correct, total = data.get("correct"), data.get("total")
+    if not isinstance(correct, int) or not isinstance(total, int) or not 0 <= correct <= total <= 20:
+        return _error("Invalid result.", 400)
+    conn = _connection()
+    try:
+        if conn.execute("SELECT 1 FROM ai_quizzes WHERE id = ?", (quiz_id,)).fetchone() is None:
+            abort(404)
+        conn.execute(
+            "INSERT INTO ai_quiz_results (id, quiz_id, correct, total, created_at) VALUES (?, ?, ?, ?, ?)",
+            (secrets.token_hex(12), quiz_id, correct, total, _now()),
+        )
+        conn.commit()
+        return jsonify({"ok": True}), 201
+    finally:
+        conn.close()
+
+
+@study_api.post("/plan")
+def make_plan():
+    _local_only()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    text = _note_text(data)
+    minutes = data.get("minutes_per_day", 60)
+    if text is None:
+        return _error("Describe your subjects and exam dates first.", 400)
+    if len(text) > 4000:
+        return _error("The plan details are too long (max 4000 characters).", 413)
+    if not isinstance(minutes, int) or not 30 <= minutes <= 600:
+        return _error("Minutes per day must be between 30 and 600.", 400)
+    conn = _connection()
+    try:
+        plan = ai.generate_plan(conn, text, minutes)
+    except ai.AINotConnected as e:
+        return jsonify({"error": str(e), "connected": False}), 503
+    except ai.AIError as e:
+        return _error(str(e), 502)
+    finally:
+        conn.close()
+    return jsonify({"days": plan})
+
+
+@study_api.post("/plans")
+def save_plan():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    title = data.get("title")
+    days = data.get("days")
+    if not isinstance(title, str) or not title.strip() or len(title) > 200:
+        return _error("Title is required (max 200 characters).", 400)
+    if not isinstance(days, list) or len(days) != 7:
+        return _error("A plan needs seven days.", 400)
+    conn = _connection()
+    try:
+        plan_id = secrets.token_hex(12)
+        conn.execute("INSERT INTO ai_study_plans (id, title, plan, created_at) VALUES (?, ?, ?, ?)",
+                     (plan_id, title.strip(), json.dumps(days, ensure_ascii=False), _now()))
+        conn.commit()
+        return jsonify({"id": plan_id}), 201
     finally:
         conn.close()
 
