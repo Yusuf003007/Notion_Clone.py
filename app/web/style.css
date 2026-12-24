@@ -1459,3 +1459,9 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .page.db-page .dbtable-calc .dbtable-cell { color: var(--ink-muted); }
 .page.db-page .db-empty { color: var(--ink-muted); }
 @media (prefers-reduced-motion: reduce) { .page.db-page .dbtable-row, .page.db-page .db-tool-button { transition: none; } }
+
+/* Database pages: full lavender page background (dark theme keeps its own surface) */
+.page.db-page { background: var(--pal-lavender); min-height: 100%; }
+html.dark .page.db-page { background: var(--surface-page); }
+.page-holder:has(> .page.db-page), .page-holder:has(.page.db-page) { background: var(--pal-lavender); }
+html.dark .page-holder:has(.page.db-page) { background: var(--surface-page); }
