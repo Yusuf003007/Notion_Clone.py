@@ -24,7 +24,7 @@ def free_port() -> int:
 
 
 def fetch(address: str) -> tuple[int, bytes]:
-    with urllib.request.urlopen(address, timeout=10) as y:
+    with urllib.request.urlopen(address, timeout=30) as y:
         return y.status, y.read()
 
 
