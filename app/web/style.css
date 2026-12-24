@@ -1383,3 +1383,9 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 @media (prefers-reduced-motion: reduce) { .welcome-card { transition: none; } }
 .welcome-steps { grid-column: 1 / -1; }
 @media (min-width: 900px) { .welcome-steps .welcome-step-list { grid-template-columns: repeat(4, 1fr); } }
+
+/* Welcome to Potion: tinted shortcut card and the closing card after the divider */
+.welcome-shortcuts { background: var(--pal-mint, #dcf7ec); }
+.welcome-shortcuts .type-code .block-inner { background: rgba(255, 255, 255, .85); }
+.welcome-more { background: var(--pal-yellow, #fff3c4); }
+.welcome-more .type-quote .block-inner { color: var(--ink, #2d2a3e); }

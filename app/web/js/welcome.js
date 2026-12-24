@@ -65,6 +65,11 @@ export function layoutWelcomePage(page) {
     }
   }
 
+  // Blocks after the divider (quote, to-do items) go into their own tinted card.
+  const divider = [...blocks.children].find(c => c.classList.contains('type-divider'));
+  const tail = [];
+  for (let n = divider?.nextElementSibling; n; n = n.nextElementSibling) tail.push(n);
+
   for (const card of cards) {
     const el = document.createElement('section');
     el.className = `welcome-card welcome-${card.key}`;
@@ -88,6 +93,13 @@ export function layoutWelcomePage(page) {
     } else {
       for (const item of card.items) el.append(item);
     }
+    grid.append(el);
+  }
+
+  if (tail.length) {
+    const el = document.createElement('section');
+    el.className = 'welcome-card welcome-more';
+    for (const item of tail) el.append(item);
     grid.append(el);
   }
 }
