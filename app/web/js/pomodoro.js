@@ -8,6 +8,7 @@ const MODES = {
   break: { label: 'Short break', minutes: 5 },
 };
 const STATS_KEY = 'pomodoro-sessions';
+const STATE_KEY = 'pomodoro-state';
 const RING_RADIUS = 92;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
@@ -81,6 +82,7 @@ function switchMode(mode) {
   timer.mode = mode;
   timer.remainingMs = MODES[mode].minutes * 60000;
   timer.endAt = null;
+  saveState();
   render();
 }
 
@@ -89,6 +91,7 @@ function start() {
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   chime(); // unlocks audio for the later alarm
   timer.endAt = Date.now() + timer.remainingMs;
+  saveState();
   ensureTicking();
   render();
 }
@@ -97,12 +100,14 @@ function pause() {
   if (!timer.endAt) return;
   timer.remainingMs = remaining();
   timer.endAt = null;
+  saveState();
   render();
 }
 
 function reset() {
   timer.remainingMs = MODES[timer.mode].minutes * 60000;
   timer.endAt = null;
+  saveState();
   render();
 }
 
@@ -115,6 +120,7 @@ function ensureTicking() {
       timer.mode = finished === 'focus' ? 'break' : 'focus';
       timer.remainingMs = MODES[timer.mode].minutes * 60000;
       timer.endAt = null;
+      saveState();
       notifyDone(finished);
       render();
       return;
@@ -174,3 +180,31 @@ export function drawPomodoro(holder) {
   if (timer.endAt || timer.tick === null) ensureTicking();
   render();
 }
+
+// Keeps the timer across page reloads and app restarts. If a running session ended while the app
+// was closed, it is counted and the next mode is prepared; the user gets the usual notification.
+function saveState() {
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify({ mode: timer.mode, remainingMs: timer.remainingMs, endAt: timer.endAt }));
+  } catch { /* storage unavailable: the timer simply starts fresh next time */ }
+}
+
+function restoreState() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); } catch { saved = null; }
+  if (!saved || !MODES[saved.mode]) return;
+  timer.mode = saved.mode;
+  timer.remainingMs = Math.max(0, Number(saved.remainingMs) || MODES[saved.mode].minutes * 60000);
+  timer.endAt = Number(saved.endAt) || null;
+  if (timer.endAt && timer.endAt <= Date.now()) {
+    const finished = timer.mode;
+    if (finished === 'focus') addFocusSession();
+    timer.mode = finished === 'focus' ? 'break' : 'focus';
+    timer.remainingMs = MODES[timer.mode].minutes * 60000;
+    timer.endAt = null;
+    saveState();
+    notifyDone(finished);
+  }
+}
+
+restoreState();

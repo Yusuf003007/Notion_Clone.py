@@ -3,6 +3,7 @@
 import { h, menu, notify } from './ui.js';
 import { request, emit } from './api.js';
 import { createMeetingNote } from './special.js';
+import { createPlannerTask } from './plannertask.js';
 import { dayKey, addDays, weekStart, lastDays, daysBetween, parseDay } from './habits_stats.js';
 
 const PALETTE = ['#D9CCFF', '#BDEFD9', '#FFE7A8', '#FAD0E3', '#C8E1FF', '#F9D7C4'];
@@ -74,9 +75,18 @@ function openRow(k) {
 }
 
 function eventChip(k) {
+  if (k.habit) {
+    return h('button', { type: 'button', class: 'wp-event wp-habit', style: { background: k.color }, title: `${k.title} · habit done`, onclick: () => emit('go', 'habits') },
+      h('span', { class: 'wp-event-title', text: `✓ ${k.title}` }));
+  }
   return h('button', { type: 'button', class: 'wp-event', style: { background: colorFor(k.db) }, title: `${k.title} · ${k.db}`, onclick: () => openRow(k) },
     k.hour ? h('span', { class: 'wp-event-time', text: k.hour }) : null,
     h('span', { class: 'wp-event-title', text: k.title }));
+}
+
+// The day new items go to: the selected day in day view, otherwise today.
+function focusDay() {
+  return state.view === 'day' ? state.anchor : dayKey();
 }
 
 function addEventAt(day) {
@@ -151,7 +161,8 @@ function hero() {
       h('h1', { text: 'Plan Your Week ✨' }),
       h('p', { text: 'Organize your schedule and achieve your goals.' }),
       h('div', { class: 'wp-hero-actions' },
-        h('button', { type: 'button', class: 'wp-btn primary', text: '+ Add Event', onclick: () => addEventAt(state.view === 'day' ? state.anchor : dayKey()) }),
+        h('button', { type: 'button', class: 'wp-btn primary', text: '+ Add Event', onclick: () => addEventAt(focusDay()) }),
+        h('button', { type: 'button', class: 'wp-btn', text: '+ Add Task', onclick: () => createPlannerTask(focusDay()) }),
         h('button', { type: 'button', class: 'wp-btn', text: 'Open Habit Tracker', onclick: () => emit('go', 'habits') }))));
 }
 
@@ -228,16 +239,37 @@ function quickActions() {
     h('div', { class: 'wp-card-title' }, h('span', { class: 'wp-card-icon', text: '⚡' }), h('h3', { text: 'Quick Actions' })),
     h('div', { class: 'wp-chips' },
       h('button', { type: 'button', class: 'wp-chip', text: '+ Add Event', onclick: () => addEventAt(dayKey()) }),
+      h('button', { type: 'button', class: 'wp-chip', text: '+ Add Task', onclick: () => createPlannerTask(dayKey()) }),
       h('button', { type: 'button', class: 'wp-chip', text: 'Habit Tracker', onclick: () => emit('go', 'habits') }),
       h('button', { type: 'button', class: 'wp-chip', text: 'Pomodoro', onclick: () => emit('go', 'pomodoro') })));
 }
 
 // ---------- data + page ----------
 
+// Completed habit days inside the range, shown as read-only entries on their days.
+// Only days that were actually checked off are listed; nothing is invented for missed days.
+function habitRecords(data, start, end) {
+  const out = [];
+  for (const habit of data.habits) {
+    if (habit.archived) continue;
+    for (const day of data.days[habit.id] || []) {
+      if (day >= start && day <= end) {
+        out.push({ id: habit.id, habit: true, title: habit.name, color: habit.color, date: day, end: null, hour: null, db: 'Habit Tracker' });
+      }
+    }
+  }
+  return out;
+}
+
 async function load() {
   const [start, end] = rangeFor(state.view, state.anchor);
   try {
-    state.records = (await request(`/calendar?begin=${start}&done=${end}`)).records;
+    const calendarRecords = (await request(`/calendar?begin=${start}&done=${end}`)).records;
+    let habitEntries = [];
+    try {
+      habitEntries = habitRecords(await request('/habits'), start, end);
+    } catch { /* habits unavailable: the planner still shows dated items */ }
+    state.records = [...calendarRecords, ...habitEntries];
     const today = dayKey();
     state.upcoming = (await request(`/calendar?begin=${today}&done=${addDays(today, 30)}`)).records;
     state.error = null;
