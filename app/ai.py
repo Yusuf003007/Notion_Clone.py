@@ -41,8 +41,12 @@ class AIProvider(ABC):
     name = "base"
 
     @abstractmethod
+    def converse(self, system: str, messages: list[dict]) -> str:
+        """Return the model's text reply for a system prompt and a list of {role, content} turns."""
+
     def complete(self, system: str, user: str) -> str:
         """Return the model's text reply for one system + user message pair."""
+        return self.converse(system, [{"role": "user", "content": user}])
 
 
 class AnthropicProvider(AIProvider):
@@ -52,12 +56,12 @@ class AnthropicProvider(AIProvider):
         self._api_key = api_key
         self.model = model
 
-    def complete(self, system: str, user: str) -> str:
+    def converse(self, system: str, messages: list[dict]) -> str:
         body = json.dumps({
             "model": self.model,
             "max_tokens": MAX_OUTPUT_TOKENS,
             "system": system,
-            "messages": [{"role": "user", "content": user}],
+            "messages": messages,
         }).encode("utf-8")
         req = urllib.request.Request(ANTHROPIC_URL, data=body, method="POST", headers={
             "content-type": "application/json",
@@ -165,3 +169,20 @@ def run_feature(conn: sqlite3.Connection, feature: str, text: str, instruction: 
     provider = get_provider(conn)
     user = text if not instruction else f"Instruction: {instruction}\n\nText:\n{text}"
     return provider.complete(FEATURES[feature], user)
+
+
+# ---- study chat -------------------------------------------------------------------------
+
+CHAT_SYSTEM = (
+    "You are Potion's study assistant. Explain concepts clearly and step by step, with short examples "
+    "when they help. Use Markdown: headings, lists, and fenced code blocks for code. "
+    "You cannot see the user's notes in this conversation, so never claim to have read them. "
+    "Reply in the same language the user writes in."
+)
+
+
+def chat_reply(conn: sqlite3.Connection, history: list[dict]) -> str:
+    """history: [{role: 'user' | 'assistant', content}], ending with the new user message."""
+    provider = get_provider(conn)
+    return provider.converse(CHAT_SYSTEM, history)
+

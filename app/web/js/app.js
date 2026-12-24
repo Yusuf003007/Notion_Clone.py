@@ -8,6 +8,7 @@ import { createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton 
 import { drawHomePage } from './home.js';
 import { drawPomodoro } from './pomodoro.js';
 import { drawHabits } from './habits.js';
+import { drawStudyAssistant } from './studyai.js';
 import { drawWeeklyPlanner } from './weekplanner.js';
 import { layoutMeetingNote } from './meeting.js';
 import { addDecision } from './decisions.js';
@@ -62,7 +63,7 @@ async function openSpecial(id) {
   if (panel) { panel = null; panelDraw(); }
   const holder = $('#special-holder');
   holder.scrollTop = 0;
-  await (id === 'calendar' ? drawWeeklyPlanner(holder) : id === 'pomodoro' ? drawPomodoro(holder) : id === 'habits' ? drawHabits(holder) : drawHomePage(holder));
+  await (id === 'calendar' ? drawWeeklyPlanner(holder) : id === 'pomodoro' ? drawPomodoro(holder) : id === 'habits' ? drawHabits(holder) : id === 'studyai' ? drawStudyAssistant(holder) : drawHomePage(holder));
   localStorage.setItem('last-page', id);
   edge.active(id);
   topBar();

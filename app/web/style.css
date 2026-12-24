@@ -1837,3 +1837,98 @@ html.dark .wp-quote { background: #3a2338; }
   .wp-nav-label { min-width: 0; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .wp-root *, .wp-root *::before, .wp-root *::after { animation: none !important; transition: none !important; } }
+
+/* Completed habit days shown in the weekly planner */
+.wp-event.wp-habit { color: #2b2550; font-weight: 600; opacity: .9; border: 1px dashed rgba(43,37,80,.25); }
+
+/* ---------- AI Study Assistant ---------- */
+.sa-root {
+  --sa-main: #EDE5FF; --sa-lav: #F3EDFF; --sa-purple: #A78BFA; --sa-mint: #E8F7F0;
+  --sa-yellow: #FFF5D9; --sa-pink: #FCEAF1; --sa-blue: #EAF3FF;
+  --sa-ink: #2B2350; --sa-muted: #6B6490; --sa-card: #FFFFFF;
+  max-width: 1200px; margin: 0 auto; padding: 24px; color: var(--sa-ink);
+}
+html.dark .sa-root {
+  --sa-main: #2E2A4A; --sa-lav: #25213D; --sa-purple: #8B6FE0; --sa-mint: #1F3A31;
+  --sa-yellow: #3D3520; --sa-pink: #3D2632; --sa-blue: #1F2D40;
+  --sa-ink: #F1EEFF; --sa-muted: #B3ACD6; --sa-card: #2A2545;
+}
+.sa-root .sa-hero {
+  display: flex; align-items: center; gap: 24px; padding: 22px 28px; border-radius: 28px;
+  background: linear-gradient(120deg, var(--sa-main) 0%, var(--sa-lav) 55%, var(--sa-pink) 100%);
+}
+.sa-root .sa-robot { width: 104px; height: 104px; flex: 0 0 auto; animation: sa-float 4s ease-in-out infinite; }
+.sa-root .sa-robot svg { width: 100%; height: 100%; }
+.sa-root .sa-badge {
+  display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--sa-card);
+  font-size: 12px; font-weight: 600; color: var(--sa-purple);
+}
+.sa-root h1 { margin: 8px 0 4px; font-size: 28px; line-height: 1.2; }
+.sa-root .sa-sub { margin: 0; color: var(--sa-muted); }
+.sa-root .sa-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.sa-root .sa-card { background: var(--sa-lav); border-radius: 22px; padding: 16px; }
+.sa-root .sa-muted { color: var(--sa-muted); }
+.sa-root .sa-history-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.sa-root .sa-small-button, .sa-root .sa-copy, .sa-root .sa-chip {
+  border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer;
+  background: var(--sa-card); color: var(--sa-ink); font: inherit; font-size: 13px;
+}
+.sa-root .sa-chat-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.sa-root .sa-chat-item { display: flex; align-items: center; gap: 4px; border-radius: 14px; background: var(--sa-card); }
+.sa-root .sa-chat-item.active { outline: 2px solid var(--sa-purple); }
+.sa-root .sa-chat-open {
+  flex: 1; min-width: 0; text-align: left; border: 0; background: none; color: inherit;
+  padding: 10px 12px; cursor: pointer; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sa-root .sa-chat-del { border: 0; background: none; color: var(--sa-muted); cursor: pointer; font-size: 18px; padding: 0 10px; }
+.sa-root .sa-main { display: flex; flex-direction: column; min-height: 520px; }
+.sa-root .sa-setup h2 { margin-top: 0; }
+.sa-root .sa-messages { flex: 1; overflow-y: auto; max-height: 60vh; display: flex; flex-direction: column; gap: 12px; padding: 4px; }
+.sa-root .sa-welcome { padding: 20px; border-radius: 18px; background: var(--sa-card); }
+.sa-root .sa-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sa-root .sa-msg { display: flex; gap: 10px; align-items: flex-end; }
+.sa-root .sa-msg.user { justify-content: flex-end; }
+.sa-root .sa-avatar {
+  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto;
+  background: var(--sa-card);
+}
+.sa-root .sa-bubble { max-width: 78%; padding: 12px 14px; border-radius: 18px; background: var(--sa-card); }
+.sa-root .sa-msg.user .sa-bubble { background: var(--sa-main); }
+.sa-root .sa-user-text { margin: 0; white-space: pre-wrap; }
+.sa-root .sa-md p { margin: 0 0 8px; white-space: pre-line; }
+.sa-root .sa-md h3, .sa-root .sa-md h4, .sa-root .sa-md h5 { margin: 8px 0 6px; }
+.sa-root .sa-md ul, .sa-root .sa-md ol { margin: 4px 0 8px; padding-left: 20px; }
+.sa-root .sa-md code { background: var(--sa-lav); padding: 1px 6px; border-radius: 6px; font-size: 0.92em; }
+.sa-root .sa-code { margin: 8px 0; border-radius: 12px; overflow: hidden; background: #1E1B33; }
+.sa-root .sa-code-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; color: #CFC7F5; font-size: 12px; }
+.sa-root .sa-code-head .sa-copy { background: #2E2A4A; color: #F1EEFF; }
+.sa-root .sa-code pre { margin: 0; padding: 12px; overflow-x: auto; color: #F5F3FF; }
+.sa-root .sa-code code { background: none; padding: 0; color: inherit; }
+.sa-root .sa-msg-actions { margin-top: 8px; display: flex; justify-content: flex-end; }
+.sa-root .sa-typing { display: flex; gap: 5px; padding: 14px; }
+.sa-root .sa-typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--sa-purple); animation: sa-bounce 1.2s infinite ease-in-out; }
+.sa-root .sa-typing span:nth-child(2) { animation-delay: 0.15s; }
+.sa-root .sa-typing span:nth-child(3) { animation-delay: 0.3s; }
+.sa-root .sa-composer { display: flex; gap: 10px; margin-top: 12px; align-items: flex-end; }
+.sa-root .sa-input {
+  flex: 1; resize: vertical; min-height: 48px; border-radius: 16px; border: 1px solid var(--sa-purple);
+  background: var(--sa-card); color: var(--sa-ink); padding: 12px 14px; font: inherit;
+}
+.sa-root .sa-send {
+  border: 0; border-radius: 16px; padding: 12px 20px; background: var(--sa-purple); color: #fff;
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.sa-root .sa-send:disabled { opacity: 0.55; cursor: default; }
+@keyframes sa-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes sa-bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-4px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .sa-root .sa-robot, .sa-root .sa-typing span { animation: none; }
+}
+@media (max-width: 760px) {
+  .sa-root { padding: 12px; }
+  .sa-root .sa-hero { flex-direction: column; text-align: center; padding: 18px; }
+  .sa-root .sa-robot { width: 84px; height: 84px; }
+  .sa-root .sa-body { grid-template-columns: 1fr; }
+  .sa-root .sa-bubble { max-width: 90%; }
+  .sa-root .sa-main { min-height: 0; }
+}
