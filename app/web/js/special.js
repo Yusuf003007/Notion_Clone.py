@@ -7,6 +7,7 @@ import { B, appState, request, tx, op, newId, shortId, emit, now } from './api.j
 import { h, menu, modal, notify, timeDiff } from './ui.js';
 import { createBlockOps } from './editor.js';
 import { ICON } from './icons.js';
+import { workspaceStatsSection } from './analytics.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -71,7 +72,8 @@ export async function drawHomePage(holder) {
     h('div', { class: 'main-two' }, section('calendar', 'Upcoming', upcoming), section('todo', 'Pending tasks', tasks)),
     section('mikrofon', 'Meeting notes', h('div', { class: 'main-panel horizontal' },
       h('span', { class: 'muted', text: 'When a meeting starts (Zoom, Teams, Meet...), the app notifies you; one click opens a templated note.' }),
-      h('button', { class: 'button', onclick: () => createMeetingNote({}) }, icon('mikrofon'), 'New meeting note'))));
+      h('button', { class: 'button', onclick: () => createMeetingNote({}) }, icon('mikrofon'), 'New meeting note'))),
+    section('calendar', 'Workspace statistics', await workspaceStatsSection()));
 }
 
 // Calendar (all databases)

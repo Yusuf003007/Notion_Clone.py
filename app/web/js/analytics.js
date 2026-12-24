@@ -63,3 +63,39 @@ export async function auditLog() {
     table), { width: 820 });
   await loadData();
 }
+
+// Workspace stats for the home page: pages, tasks, daily and weekly activity, project progress.
+// Uses only real data from /stats/overview. Reuses existing metric and chart classes.
+export async function workspaceStatsSection() {
+  const holder = h('div', { class: 'main-panel workspace-stats' }, h('div', { class: 'muted small-text', text: 'Loading...' }));
+  let d;
+  try { d = await request('/stats/overview'); }
+  catch (e) { holder.replaceChildren(h('div', { class: 'muted', text: e.message || 'Statistics could not be loaded.' })); return holder; }
+
+  const cards = [['Pages', numberValue(d.total_pages)], ['Tasks done', numberValue(d.tasks.done)], ['Tasks open', numberValue(d.tasks.open)]];
+  const metrics = h('div', { class: 'analytics-cards' }, ...cards.map(([label, v]) => h('div', { class: 'analytics-card' },
+    h('div', { class: 'analytics-number', text: v }), h('div', { class: 'muted small-text', text: label }))));
+
+  const bars = (rows, key) => {
+    const most = Math.max(1, ...rows.map(r => r[key]));
+    return h('div', { class: 'analytics-chart' }, ...rows.map(r => h('div', { class: 'analytics-column', title: `${r.label}: ${r[key]}` },
+      h('div', { class: 'analytics-fill', style: { height: Math.max(r[key] ? 6 : 2, r[key] / most * 100) + '%' } }))));
+  };
+  const daily = bars(d.daily_activity.map(x => ({ label: x.day, changes: x.changes })), 'changes');
+  const weekly = bars(d.weekly_activity.map(x => ({ label: 'Week of ' + x.week_start, changes: x.changes })), 'changes');
+
+  const projects = d.projects.length
+    ? d.projects.map(p => h('div', { class: 'workspace-project' },
+        h('div', { class: 'analytics-row' },
+          h('span', { class: 'analytics-person', text: p.name || 'Untitled' }),
+          h('span', { class: 'muted', text: p.percent === null ? 'No tasks' : `${p.done} / ${p.total} · ${p.percent}%` })),
+        p.percent === null ? null : h('div', { class: 'progress-track' }, h('div', { class: 'progress-fill', style: { width: p.percent + '%' } }))))
+    : [h('div', { class: 'muted small-text', text: 'Add a "Done" checkbox to a database to see project progress.' })];
+
+  holder.replaceChildren(
+    metrics,
+    h('div', { class: 'analytics-title', text: 'Changes per day (last 30 days)' }), daily,
+    h('div', { class: 'analytics-title', text: 'Changes per week (last 8 weeks)' }), weekly,
+    h('div', { class: 'analytics-title', text: 'Project progress' }), h('div', { class: 'analytics-list' }, ...projects));
+  return holder;
+}
