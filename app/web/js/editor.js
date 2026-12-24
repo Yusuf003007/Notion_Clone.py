@@ -1293,10 +1293,10 @@ export class Page {
     if (!b) return;
     const k = e.key.toLowerCase();
 
+    if (ctrl && e.shiftKey && !e.altKey && k === 'k' && b.type !== 'code') { e.preventDefault(); this.linkAdd(m); return; }
     if (ctrl && !e.shiftKey && !e.altKey) {
       const styleText = { b: ['b'], i: ['i'], u: ['_'], e: ['c'] }[k];
       if (styleText && b.type !== 'code') { e.preventDefault(); this.formatApply(m, styleText); return; }
-      if (k === 'k' && b.type !== 'code') { e.preventDefault(); this.linkAdd(m); return; }
       if (k === 'd') { e.preventDefault(); this.multiply([id]); return; }
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -1825,7 +1825,7 @@ export class Page {
         d('<s>S</s>', 'Strikethrough (Ctrl+Shift+S)', () => this.formatApply(this.toolText, ['s'])),
         d('&lt;/&gt;', 'Kod (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
         d('√x', 'Denklem', () => this.makeSelectionEquation(this.toolText)),
-        d('🔗', 'Link (Ctrl+K)', () => this.linkAdd(this.toolText)),
+        d('🔗', 'Link (Ctrl+Shift+K)', () => this.linkAdd(this.toolText)),
         d('A ▾', 'Color', el => this.colorMenusu(el, selectionRange(this.toolText))),
         h('span', { class: 'tool-separator' }),
         d('💬', 'Comment', () => this.selectionComment(this.toolText)));

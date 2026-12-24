@@ -436,7 +436,7 @@ document.addEventListener('keydown', e => {
   const inText = e.target.closest?.('[contenteditable="true"]');
   if (ctrl && k === 'p') { e.preventDefault(); closeAll(); openSearch(); return; }
   if (ctrl && !e.altKey && !e.shiftKey && (k === 'f' || k === 'h')) { e.preventDefault(); if (!specialRoute || activePage.peek) openFind(activePage, { replaceValue: k === 'h' }); return; }
-  if (ctrl && k === 'k' && !inText) { e.preventDefault(); openSearch(); return; }
+  if (ctrl && !e.shiftKey && !e.altKey && k === 'k') { e.preventDefault(); openSearch(); return; }
   if (ctrl && k === 's') { e.preventDefault(); sendAll().then(() => notify('All changes saved')); return; }
   if (ctrl && e.key === '\\') { e.preventDefault(); sidebarChange(); return; }
   if (ctrl && e.shiftKey && k === 'l') { e.preventDefault(); const dark = document.documentElement.classList.contains('dark'); localStorage.setItem('theme', dark ? 'open' : 'dark'); applyTheme(); return; }
