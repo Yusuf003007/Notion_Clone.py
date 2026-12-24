@@ -20,45 +20,45 @@ const PLACEHOLDER = {
 
 export const TYPE_NAMES = {
   text: ['Text', 'Aa'], heading1: ['Title 1', 'H1'], heading2: ['Title 2', 'H2'], heading3: ['Title 3', 'H3'], heading4: ['Title 4', 'H4'],
-  bulleted_list: ['Madde checked list', '•'], numbered_list: ['Numbered list', '1.'], todo: ['To-do items', '☑'],
+  bulleted_list: ['Bulleted list', '•'], numbered_list: ['Numbered list', '1.'], todo: ['To-do items', '☑'],
   toggle: ['Dropdown list', '▸'], quote: ['Quote', '❝'], callout: ['Callout', '💡'], code: ['Code', '</>'],
   page: ['Page', '📄'], drawing: ['Drawing', '✎'],
 };
 
 const COMMANDS = [
   { title: 'Basic blocks' },
-  { type: 'text', name: 'Text', icon: 'Aa', keyword: 'text plain paragraph', description: 'Plain metinle type' },
+  { type: 'text', name: 'Text', icon: 'Aa', keyword: 'text plain paragraph', description: 'Plain text block' },
   { type: 'page', name: 'Page', icon: '📄', keyword: 'page sub page', description: 'Place inside a page' },
   { operation: 'page_link', name: 'Link to page', icon: '↗', keyword: 'link to page page connection alias shortcut', description: 'Block that links to an existing page' },
   { type: 'todo', name: 'To-do list', icon: '☑', keyword: 'todo checkbox task', description: 'Checkbox tasks' },
   { type: 'heading1', name: 'Title 1', icon: 'H1', keyword: 'h1 heading title', description: 'Large section heading' },
-  { type: 'heading2', name: 'Title 2', icon: 'H2', keyword: 'h2 heading title', description: 'Orta section title' },
+  { type: 'heading2', name: 'Title 2', icon: 'H2', keyword: 'h2 heading title', description: 'Medium section title' },
   { type: 'heading3', name: 'Title 3', icon: 'H3', keyword: 'h3 heading title', description: 'Small section title' },
-  { type: 'heading4', name: 'Title 4', icon: 'H4', keyword: 'h4 heading title', description: 'En small section title' },
-  { type: 'bulleted_list', name: 'Madde checked list', icon: '•', keyword: 'bullet list ul' },
+  { type: 'heading4', name: 'Title 4', icon: 'H4', keyword: 'h4 heading title', description: 'Smallest section title' },
+  { type: 'bulleted_list', name: 'Bulleted list', icon: '•', keyword: 'bullet list ul' },
   { type: 'numbered_list', name: 'Numbered list', icon: '1.', keyword: 'numbered list ol number' },
   { type: 'toggle', name: 'Dropdown list', icon: '▸', keyword: 'toggle collapse' },
   { type: 'quote', name: 'Quote', icon: '❝', keyword: 'quote quote' },
   { type: 'divider', name: 'Divider', icon: '—', keyword: 'divider line hr separate' },
   { type: 'callout', name: 'Callout', icon: '💡', keyword: 'callout not warning' },
-  { type: 'table', name: 'Basit table', icon: '▦', keyword: 'table table izgara' },
+  { type: 'table', name: 'Simple table', icon: '▦', keyword: 'table table grid' },
   { type: 'heading1', format: { toggleable: true }, name: 'Dropdown title 1', icon: '▸H1', keyword: 'toggle heading dropdown title h1' },
   { type: 'heading2', format: { toggleable: true }, name: 'Dropdown title 2', icon: '▸H2', keyword: 'toggle heading dropdown title h2' },
   { type: 'heading3', format: { toggleable: true }, name: 'Dropdown title 3', icon: '▸H3', keyword: 'toggle heading dropdown title h3' },
   { type: 'heading4', format: { toggleable: true }, name: 'Dropdown title 4', icon: '▸H4', keyword: 'toggle heading dropdown title h4' },
   { operation: 'template', name: 'From template', icon: '📋', keyword: 'template template', description: 'Apply a saved template to this page' },
   { operation: 'meeting', name: 'Meeting note', icon: '🎙', keyword: 'meeting meeting notes agenda', description: 'Agenda, notes, to-dos, decisions' },
-  { title: 'Medya' },
-  { type: 'image', name: 'Image', icon: '🖼', keyword: 'image image foto gorsel' },
+  { title: 'Media' },
+  { type: 'image', name: 'Image', icon: '🖼', keyword: 'image image photo picture' },
   { type: 'video', name: 'Video', icon: '🎬', keyword: 'video youtube' },
-  { type: 'file', name: 'File', icon: '📎', keyword: 'file file ek' },
-  { type: 'audio', name: 'Ses', icon: '🎵', keyword: 'audio sound music mp3 record' },
-  { type: 'pdf', name: 'PDF', icon: '📕', keyword: 'pdf belge dokuman' },
+  { type: 'file', name: 'File', icon: '📎', keyword: 'file file attachment' },
+  { type: 'audio', name: 'Audio', icon: '🎵', keyword: 'audio sound music mp3 record' },
+  { type: 'pdf', name: 'PDF', icon: '📕', keyword: 'pdf document' },
   { type: 'bookmark', name: 'Bookmark', icon: '🔖', keyword: 'bookmark link connection' },
   { type: 'embed', name: 'Embedded content', icon: '🧩', keyword: 'embed iframe embed' },
   { type: 'code', name: 'Code', icon: '</>', keyword: 'code code snippet' },
-  { type: 'drawing', name: 'Drawing', icon: '✎', keyword: 'drawing sketch doodle pen', description: 'Serbest elle drawing tuvali' },
-  { operation: 'import', name: 'Import content', icon: '📥', keyword: 'import bring in markdown csv', description: 'Markdown ya da CSV file' },
+  { type: 'drawing', name: 'Drawing', icon: '✎', keyword: 'drawing sketch doodle pen', description: 'Freehand drawing canvas' },
+  { operation: 'import', name: 'Import content', icon: '📥', keyword: 'import bring in markdown csv', description: 'Markdown or CSV file' },
   { title: 'Database' },
   { db: 'table', name: 'Table view', icon: '▤', keyword: 'database database table table' },
   { db: 'board', name: 'Board view', icon: '▥', keyword: 'database board kanban board' },
@@ -514,7 +514,7 @@ export class Page {
     url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) choice(url.value.trim()); });
     const p = popover(target, h('div', { class: 'cover-picker' },
       h('div', { class: 'menu-title', text: 'Colors and gradients' }), gridEl,
-      h('div', { class: 'menu-title', text: 'Upload ya da connection' }),
+      h('div', { class: 'menu-title', text: 'Upload or connection' }),
       h('div', { class: 'row' }, h('button', { class: 'button', text: 'File select...', onclick: () => file.click() }), file), url),
     { width: 380 });
   }
@@ -915,7 +915,7 @@ export class Page {
     });
     const p = popover(target, h('div', { class: 'media-picker' },
       lazy ? h('button', { class: 'button blue wide', text: 'File upload', onclick: () => file.click() }) : null, file,
-      lazy ? h('div', { class: 'muted text-center', text: 'ya da' }) : null,
+      lazy ? h('div', { class: 'muted text-center', text: 'or' }) : null,
       url, h('button', { class: 'button wide', text: 'Add link', onclick: () => url.value.trim() && save(url.value.trim()) })),
     { width: 380 });
     setTimeout(() => url.focus(), 0);
@@ -1721,7 +1721,7 @@ export class Page {
           fields.push(k, rangeStart, openIt);
         } else if (e.type === 'open') {
           const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Page select' }), ...pages.map(sf => h('option', { value: sf.id, text: (sf.icon || '📄') + ' ' + sf.title, selected: sf.id === e.target })));
-          const url = h('input', { class: 'input small', placeholder: 'ya da https://...', value: /^https?:/.test(e.target || '') ? e.target : '' });
+          const url = h('input', { class: 'input small', placeholder: 'or https://...', value: /^https?:/.test(e.target || '') ? e.target : '' });
           k.addEventListener('change', () => { e.target = k.value; url.value = ''; });
           url.addEventListener('input', () => { e.target = url.value.trim(); });
           fields.push(k, url);

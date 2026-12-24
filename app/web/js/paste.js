@@ -33,7 +33,7 @@ function rowInner(nodes) {
       return;
     }
     if (node.nodeType !== 1 || SKIP.has(node.nodeName)) return;
-    if (/mso-list:\s*ignore/i.test(node.getAttribute('style') || '')) return;   // Word'un madde isareti
+    if (/mso-list:\s*ignore/i.test(node.getAttribute('style') || '')) return;   // Word's bullet marker
     const tag = node.nodeName;
     if (tag === 'BR') { out.push(['\n']); return; }
     if (tag === 'IMG') return;
