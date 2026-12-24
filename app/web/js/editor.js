@@ -91,7 +91,7 @@ const COMMANDS = [
   { title: 'Row inside' },
   { operation: 'mention', name: 'Mention page', icon: '@', keyword: 'mention link page' },
   { operation: 'date', name: 'Today\'s date', icon: '📅', keyword: 'date date today' },
-  { operation: 'ieq', name: 'Row inside denklem', icon: '√', keyword: 'inline equation denklem' },
+  { operation: 'ieq', name: 'Inline equation', icon: '√', keyword: 'inline equation math formula' },
   { operation: 'emoji', name: 'Emoji', icon: '😀', keyword: 'emoji' },
   { title: 'Color' },
   ...COLORS.map(([k, label]) => ({ color: k, name: label + ' text', ikonHtml: `<span class="color-sample color-${k}">A</span>`, icon: 'A', keyword: 'color color ' + k })),
@@ -2005,7 +2005,7 @@ export class Page {
     if (k.operation === 'date' || k.operation === 'ieq' || k.operation === 'emoji') {
       let piece = null;
       if (k.operation === 'date') piece = ['‣', [['d', { type: 'date', start_date: dateKey(Date.now()) }]]];
-      if (k.operation === 'ieq') { const tex = await ask('Row inside denklem (TeX)', 'E = mc^2'); if (tex) piece = ['⁍', [['e', tex]]]; }
+      if (k.operation === 'ieq') { const tex = await ask('Inline equation (TeX)', 'E = mc^2'); if (tex) piece = ['⁍', [['e', tex]]]; }
       if (k.operation === 'emoji') { const em = await pickEmoji(m || this.shell, { kaldirilabilir: false }); if (em) piece = [em]; }
       const newItem = piece ? rtMerge(rtSlice(b.properties.title, 0, position), [piece], rtSlice(b.properties.title, position)) : b.properties.title;
       b.properties.title = newItem;
@@ -2285,7 +2285,7 @@ export class Page {
     const id = m.dataset.id;
     const b = B[id];
     const order = [...m.querySelectorAll('.ieq')].indexOf(el);
-    ask('Row inside denklem (TeX)', el.dataset.e).then(tex => {
+    ask('Inline equation (TeX)', el.dataset.e).then(tex => {
       if (tex === null) return;
       let n = -1;
       const newItem = b.properties.title.map(p => {

@@ -26,7 +26,7 @@ export function h(tag, property = {}, ...childrenList) {
 }
 
 export const COLORS = [
-  ['default', 'Default'], ['gray', 'Gri'], ['brown', 'Kahverengi'], ['orange', 'Turuncu'],
+  ['default', 'Default'], ['gray', 'Gray'], ['brown', 'Brown'], ['orange', 'Orange'],
   ['yellow', 'Yellow'], ['green', 'Green'], ['blue', 'Blue'], ['purple', 'Purple'], ['pink', 'Pink'], ['red', 'Red'],
 ];
 export const randomColor = () => COLORS[1 + Math.floor(Math.random() * (COLORS.length - 1))][0];
