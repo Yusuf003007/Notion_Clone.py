@@ -1416,3 +1416,22 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .class-stat-value { font-size: 28px; font-weight: 700; color: var(--ink, #2d2a3e); }
 .class-stat-label { color: var(--ink-muted, #6f6b86); font-size: 14px; }
 @media (max-width: 600px) { .class-courses, .class-stats { grid-template-columns: 1fr; } }
+
+/* Class Notes: item counts on course cards */
+.class-course-badge { white-space: nowrap; }
+
+/* Course pages: sections as tinted cards */
+.page.course-page .page-body { max-width: 900px; }
+.course-sections { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4, 16px); align-items: start; }
+.course-card { border-radius: var(--radius-lg, 16px); padding: var(--space-5, 20px); box-shadow: var(--shadow-soft); min-width: 0; }
+.course-card.tone-0 { background: var(--pal-lavender, #ebe6ff); }
+.course-card.tone-1 { background: var(--pal-mint, #dcf7ec); }
+.course-card.tone-2 { background: var(--pal-yellow, #fff3c4); }
+.course-card.tone-3 { background: var(--pal-pink, #fde2ef); }
+.course-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.course-card-head .block-inner { font-size: 20px; font-weight: 700; }
+.course-card-count { padding: 2px 10px; border-radius: 999px; background: rgba(255, 255, 255, .8); font-size: 12px; color: var(--ink-muted, #6f6b86); }
+.course-card-body { margin-top: var(--space-3, 12px); }
+.course-card-body .type-code { grid-column: 1 / -1; }
+@media (max-width: 600px) { .course-sections { grid-template-columns: 1fr; } }
+.course-card:only-child { grid-column: 1 / -1; }
