@@ -2444,7 +2444,7 @@ export class Page {
       { name: 'Duplicate', icon: '⧉', shortcut: 'Ctrl+D', click: () => this.multiply(this.rootSelected()) },
       { name: 'Convert', icon: '↻', alt: convert },
       { name: 'Color', icon: '🎨', alt: colors },
-      { name: 'Ask AI', icon: '✨', click: () => openAiPanel(rtText(b.properties?.title)) },
+      { name: 'Ask AI', icon: '✨', click: () => openAiPanel(rtText(b.properties?.title), result => this.insertTextLines(id, result)) },
       { name: 'Copy link', icon: '🔗', click: () => copyToClipboard(`#/${this.rootId}?block=${id}`) },
       { name: 'Move', icon: '↪', click: () => this.moveMenu(target) },
       { name: 'Add comment', icon: '💬', click: () => emit('comment-start', { blockId: id }) },
@@ -2452,6 +2452,22 @@ export class Page {
       { name: 'Last edited: ' + timeDiff(b.last_edited_time), icon: '🕘', inactive: true },
     ];
     menu(target, items, { filter: true, width: 260 });
+  }
+
+  // Adds each non-empty line of text as a new text block directly after the given block.
+  insertTextLines(afterId, text) {
+    const lines = String(text || '').split('\n').map(l => l.trimEnd()).filter(l => l.trim());
+    if (!lines.length) return;
+    const parentId = B[afterId].parent_id;
+    const ops = [];
+    let previous = afterId;
+    for (const line of lines) {
+      const r = createBlockOps(parentId, { rt: [[line]], placeInfo: { after: previous } });
+      ops.push(...r.ops);
+      previous = r.id;
+    }
+    tx(ops);
+    this.refreshParent(parentId);
   }
 
   blockRengi(colorValue) {
