@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import uuid
 
 log = logging.getLogger("potion.migrations")
 
@@ -280,6 +281,63 @@ def _rename_kv_keys(conn) -> None:
                      "(SELECT key FROM key_value_store WHERE key = ?)", (new, old, new))
 
 
+# Meeting note fields. They are added to every "Meeting notes" database on startup. The
+# step is idempotent, so databases created before these fields existed get them too.
+MEETING_FIELDS = {
+    "meeting_duration": {"name": "Duration", "type": "number"},
+    "meeting_location": {"name": "Location", "type": "text"},
+    "meeting_type": {"name": "Meeting Type", "type": "select", "options": [
+        {"id": "team_sync", "value": "Team Sync", "color": "purple"},
+        {"id": "client", "value": "Client", "color": "blue"},
+        {"id": "one_on_one", "value": "1:1", "color": "green"},
+        {"id": "other", "value": "Other", "color": "gray"}]},
+}
+
+
+def _ensure_meeting_fields(conn: sqlite3.Connection) -> int:
+    """Adds the missing meeting fields to each Meeting notes schema, then regenerates that
+    database's collection_property_schema rows. Returns how many databases changed."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if not {"collection", "collection_property_schema"} <= tables:
+        return 0
+    changed = 0
+    for collection_id, space_id, raw in conn.execute(
+            "SELECT id, space_id, schema FROM collection WHERE name = ? AND alive = 1",
+            ("Meeting notes",)).fetchall():
+        try:
+            schema = json.loads(raw or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(schema, dict):
+            continue
+        existing_names = {d.get("name") for d in schema.values() if isinstance(d, dict)}
+        missing = {key: definition for key, definition in MEETING_FIELDS.items()
+                   if key not in schema and definition["name"] not in existing_names}
+        if not missing:
+            continue
+        schema.update(missing)
+        with conn:
+            conn.execute("UPDATE collection SET schema = ? WHERE id = ?",
+                         (json.dumps(schema, ensure_ascii=False), collection_id))
+            conn.execute("UPDATE collection_property_schema SET alive = 0 WHERE parent_id = ?",
+                         (collection_id,))
+            for short, definition in schema.items():
+                if not isinstance(definition, dict):
+                    continue
+                conn.execute(
+                    "INSERT INTO collection_property_schema(id, space_id, parent_id,"
+                    " property_short_id, property_schema) VALUES(?,?,?,?,?)"
+                    " ON CONFLICT(parent_id, property_short_id) DO UPDATE SET"
+                    " property_schema = excluded.property_schema, alive = 1,"
+                    " version = version + 1",
+                    (uuid.uuid4().hex, space_id, collection_id, short,
+                     json.dumps(definition, ensure_ascii=False)))
+        changed += 1
+    if changed:
+        log.info("meeting note fields added to %d database(s)", changed)
+    return changed
+
+
 def run(conn: sqlite3.Connection) -> bool:
     """Migrates the database once per flag. Every step is idempotent, so a database that
     already got v1 is safely rewritten again for the keys added later (v2). Returns True
@@ -287,6 +345,7 @@ def run(conn: sqlite3.Connection) -> bool:
     if not {"key_value_store", "transaction_log"} <= {
             r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}:
         return False
+    _ensure_meeting_fields(conn)   # idempotent, runs on every startup
     done = {r[0] for r in conn.execute(
         "SELECT key FROM key_value_store WHERE key IN (?, ?, ?)", (FLAG, FLAG_V2, FLAG_V3)).fetchall()}
     if FLAG in done and FLAG_V2 in done and FLAG_V3 in done:

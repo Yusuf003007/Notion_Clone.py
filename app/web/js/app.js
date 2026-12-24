@@ -4,7 +4,13 @@ import { h, menu, notify, download, copyToClipboard, timeDiff, isLayerOpen, clos
 import { Page, pageMarkdown, moveOps, loadPage } from './editor.js';
 import { Edge, createPage, pageDelete, duplicatePage, openSearch, importContent, openTemplateMenu, collaborationWindow, diagnosticsWindow } from './sidebar.js';
 import { setupTabs, routeChanged, newTab, closeTab, selectTab, nextTab, refreshTabs, closePageTabs, activeRoute, SPECIAL_ROUTES } from './tabs.js';
-import { drawHomePage, renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
+import { renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
+import { drawHomePage } from './home.js';
+import { layoutMeetingNote } from './meeting.js';
+import { addDecision } from './decisions.js';
+import { isWelcomePage, layoutWelcomePage } from './welcome.js';
+import { isClassNotesPage, layoutClassNotes } from './classnotes.js';
+import { isCoursePage, layoutCoursePage } from './coursepage.js';
 import { commentsPanel, historyPanel } from './panel.js';
 import { startLive, assets } from './live.js';
 import { openChart } from './graph.js';
@@ -361,6 +367,31 @@ event.addEventListener('import-content', e => importContent(e.detail));
 event.addEventListener('sidebar-change', () => sidebarChange());
 event.addEventListener('focus-mode', () => focusMode());
 event.addEventListener('page-drawn', e => { if (e.detail.page === main && !specialRoute) topBar(); });
+// Meeting notes get a marker class so their layout can be styled in style.css.
+// A meeting note is a page with the microphone icon that lives in a database.
+event.addEventListener('page-drawn', e => {
+  const root = e.detail.page?.root;
+  const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
+  const pageEl = e.detail.page?.shell?.querySelector('.page');
+  pageEl?.classList.toggle('meeting-note', isMeetingNote);
+  // Database pages (Task Tracker and the like) get the database theme. Their status and tag colors are unchanged.
+  pageEl?.classList.toggle('db-page', root?.type === 'collection_view_page' && !!root?.collection_id);
+  const isClassNotes = isClassNotesPage(root);
+  pageEl?.classList.toggle('class-notes-page', isClassNotes);
+  if (isClassNotes && pageEl) layoutClassNotes(pageEl, { pageId: root.id }).catch(() => {});
+  const isCourse = !isClassNotes && isCoursePage(root);
+  pageEl?.classList.toggle('course-page', isCourse);
+  if (isCourse && pageEl) layoutCoursePage(pageEl);
+  const isWelcome = isWelcomePage(root);
+  pageEl?.classList.toggle('welcome-page', isWelcome);
+  if (isWelcome && pageEl) layoutWelcomePage(pageEl);
+  if (isMeetingNote && pageEl) {
+    layoutMeetingNote(pageEl, {
+      pageId: root.id,
+      onAddDecision: () => addDecision(root.id, root.collection_id).catch(err => notify(err.message, 'error')),
+    });
+  }
+});
 
 async function refreshAll() {
   await Promise.all([edge.upload(), loadPageNames()]);

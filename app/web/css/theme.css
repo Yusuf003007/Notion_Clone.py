@@ -1,0 +1,100 @@
+/*
+ * Potion design tokens.
+ *
+ * Loaded before style.css. The legacy variables in style.css keep working;
+ * new components should use the tokens below.
+ *
+ * Light tokens live on :root, dark tokens on html.dark (toggled by app.js
+ * from the "theme" localStorage key: system | light | dark, with the legacy
+ * "open" value still treated as light).
+ *
+ * Spacing scale (px): 4, 8, 12, 16, 20, 24, 32, 40, 48.
+ * Breakpoints (documented here, used in media queries):
+ *   mobile  <= 600px
+ *   tablet  601px - 1023px
+ *   desktop >= 1024px
+ */
+
+:root {
+  /* Pastel palette: background tint, strong tint for text/icons */
+  --pal-lavender: #ece8fb;   --pal-lavender-ink: #4b3f9a;
+  --pal-purple: #6d5bd0;     --pal-purple-ink: #ffffff;
+  --pal-pink: #fde2ef;       --pal-pink-ink: #9a2f67;
+  --pal-turquoise: #d5f4f2;  --pal-turquoise-ink: #17645f;
+  --pal-mint: #dcf7ea;       --pal-mint-ink: #22714c;
+  --pal-yellow: #fff3c4;     --pal-yellow-ink: #7a5a00;
+  --pal-coral: #ffddd3;      --pal-coral-ink: #9b3a24;
+
+  /* Semantic surfaces */
+  --surface-page: #fbfaff;
+  --surface-sidebar: #f4f2fb;
+  --surface-card: #ffffff;
+  --surface-hover: rgba(109, 91, 208, 0.08);
+  --surface-active: rgba(109, 91, 208, 0.14);
+
+  /* Text and accent */
+  --ink: #26233a;
+  --ink-muted: #6f6b86;
+  --accent: var(--pal-purple);
+  --accent-soft: var(--pal-lavender);
+  --focus-ring: 0 0 0 3px rgba(109, 91, 208, 0.35);
+
+  /* Gradients */
+  --gradient-hero: linear-gradient(135deg, #f1ecff 0%, #fde9f4 55%, #e3f7f4 100%);
+  --gradient-page: radial-gradient(1200px 600px at 10% -10%, #efe9ff 0%, transparent 60%),
+                   radial-gradient(900px 500px at 110% 10%, #fde6f1 0%, transparent 55%);
+
+  /* Shape and elevation */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --shadow-soft: 0 1px 2px rgba(38, 35, 58, 0.06), 0 8px 24px -8px rgba(38, 35, 58, 0.12);
+  --shadow-lift: 0 2px 4px rgba(38, 35, 58, 0.06), 0 18px 36px -12px rgba(38, 35, 58, 0.18);
+
+  /* Spacing scale */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px; --space-12: 48px;
+
+  /* Type scale */
+  --text-xs: 12px; --text-sm: 13px; --text-base: 14px; --text-md: 16px;
+  --text-lg: 20px; --text-xl: 28px; --text-display: 36px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+}
+
+html.dark {
+  --pal-lavender: #2e2a4a;   --pal-lavender-ink: #d2c9ff;
+  --pal-purple: #8f7ff0;     --pal-purple-ink: #15122b;
+  --pal-pink: #4a2839;       --pal-pink-ink: #ffc6e4;
+  --pal-turquoise: #1d4043;  --pal-turquoise-ink: #aef0e9;
+  --pal-mint: #1f4234;       --pal-mint-ink: #b4f0cf;
+  --pal-yellow: #4a3f1c;     --pal-yellow-ink: #ffe59a;
+  --pal-coral: #4d2f28;      --pal-coral-ink: #ffc9b8;
+
+  --surface-page: #151420;
+  --surface-sidebar: #1c1b2a;
+  --surface-card: #22212f;
+  --surface-hover: rgba(143, 127, 240, 0.12);
+  --surface-active: rgba(143, 127, 240, 0.2);
+
+  --ink: #ecebf5;
+  --ink-muted: #a4a1b8;
+  --accent: var(--pal-purple);
+  --accent-soft: var(--pal-lavender);
+
+  --gradient-hero: linear-gradient(135deg, #2a2545 0%, #3a2440 55%, #1c3a3a 100%);
+  --gradient-page: radial-gradient(1200px 600px at 10% -10%, #231f3d 0%, transparent 60%),
+                   radial-gradient(900px 500px at 110% 10%, #3a1f33 0%, transparent 55%);
+
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+  --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.4), 0 18px 36px -12px rgba(0, 0, 0, 0.6);
+}
+
+/* Reduced motion: keep state changes, drop movement */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; }
+}

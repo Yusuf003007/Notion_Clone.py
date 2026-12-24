@@ -616,15 +616,15 @@ export function propertyMenu(ctx, short, target, { view, vt } = {}) {
   }
   if (vt) {
     items.push({ splitter: true },
-      { name: 'Artan sort', icon: '↑', click: () => vt.query2Write('sort', [{ property: short, direction: 'ascending' }]) },
-      { name: 'Azalan sort', icon: '↓', click: () => vt.query2Write('sort', [{ property: short, direction: 'descending' }]) },
-      { name: 'Filterle', icon: '⏷', click: () => vt.filterPanel(vt.shell.querySelector('.db-tool') || target, short) });
+      { name: 'Sort ascending', icon: '↑', click: () => vt.query2Write('sort', [{ property: short, direction: 'ascending' }]) },
+      { name: 'Sort descending', icon: '↓', click: () => vt.query2Write('sort', [{ property: short, direction: 'descending' }]) },
+      { name: 'Filter', icon: '⏷', click: () => vt.filterPanel(vt.shell.querySelector('.db-tool') || target, short) });
     if (t !== 'title') items.push({ name: 'Hide', icon: '👁', click: () => vt.visibilityWrite(short, false) });
     if (view?.type === 'table') {
       const p = vt.properties().find(x => x.short === short);
       const order = vt.properties().filter(x => x.visible).findIndex(x => x.short === short) + 1;
       const frozen = vt.rotatedCount();
-      items.push({ name: 'Metni scroll', icon: '↵', selected: vt.scrollable(p), click: () => vt.columnScrollWrite(short, !vt.scrollable(p)) },
+      items.push({ name: 'Scroll text', icon: '↵', selected: vt.scrollable(p), click: () => vt.columnScrollWrite(short, !vt.scrollable(p)) },
         frozen === order
           ? { name: 'Unfreeze columns', icon: '❄', click: () => vt.formatWrite('table_frozen', 0) }
           : { name: 'Freeze up to this column', icon: '❄', description: frozen ? `${frozen} columns are frozen` : 'Stays fixed when scrolling horizontally', click: () => vt.formatWrite('table_frozen', order) });
@@ -2114,7 +2114,7 @@ export class dataDb {
       order.forEach((s, i) => {
         const own = h('select', { class: 'input small' }, ...Object.entries(this.schemaObj).map(([k, x]) => h('option', { value: k, text: x.name, selected: k === s.property })));
         own.addEventListener('change', () => { s.property = own.value; save(); });
-        const dirValue = h('select', { class: 'input small' }, h('option', { value: 'ascending', text: 'Artan', selected: s.direction !== 'descending' }), h('option', { value: 'descending', text: 'Azalan', selected: s.direction === 'descending' }));
+        const dirValue = h('select', { class: 'input small' }, h('option', { value: 'ascending', text: 'Ascending', selected: s.direction !== 'descending' }), h('option', { value: 'descending', text: 'Descending', selected: s.direction === 'descending' }));
         dirValue.addEventListener('change', () => { s.direction = dirValue.value; save(); });
         holder.append(h('div', { class: 'filter-row' }, own, dirValue, h('button', { class: 'small-button', text: '✕', onclick: () => { order.splice(i, 1); save(); draw(); } })));
       });
