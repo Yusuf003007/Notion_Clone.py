@@ -55,6 +55,7 @@ const COMMANDS = [
   { type: 'audio', name: 'Audio', icon: '🎵', keyword: 'audio sound music mp3 record' },
   { type: 'pdf', name: 'PDF', icon: '📕', keyword: 'pdf document' },
   { type: 'bookmark', name: 'Bookmark', icon: '🔖', keyword: 'bookmark link connection' },
+  { type: 'link', name: 'Link', icon: '🔗', keyword: 'link url web address', description: 'Paste a web address' },
   { type: 'embed', name: 'Embedded content', icon: '🧩', keyword: 'embed iframe embed' },
   { type: 'code', name: 'Code', icon: '</>', keyword: 'code code snippet' },
   { type: 'drawing', name: 'Drawing', icon: '✎', keyword: 'drawing sketch doodle pen', description: 'Freehand drawing canvas' },
@@ -717,7 +718,7 @@ export class Page {
         inner.append(h('div', { class: 'equation' + (tex ? '' : ' empty-media'), html: tex ? texMathml(tex, true) : '∑ Click to add a TeX equation' }));
         break;
       }
-      case 'image': case 'video': case 'file': case 'bookmark': case 'embed': case 'audio': case 'pdf': inner.append(this.mediaDraw(b)); break;
+      case 'image': case 'video': case 'file': case 'bookmark': case 'embed': case 'audio': case 'pdf': case 'link': inner.append(this.mediaDraw(b)); break;
       case 'transclusion_container': case 'transclusion_reference': {
         const source = t === 'transclusion_container' ? id : f.transclusion_reference_pointer?.id;
         el.classList.add('synced');
@@ -817,8 +818,11 @@ export class Page {
     const src = f.display_source;
     const t = b.type;
     if (!src) {
-      const names = { image: '🖼 Add image', video: '🎬 Add video', file: '📎 Attach file', bookmark: '🔖 Add bookmark', embed: '🧩 Add embed', audio: '🎵 Add audio', pdf: '📕 Add PDF' };
+      const names = { image: '🖼 Add image', video: '🎬 Add video', file: '📎 Attach file', bookmark: '🔖 Add bookmark', embed: '🧩 Add embed', audio: '🎵 Add audio', pdf: '📕 Add PDF', link: '🔗 Add link' };
       return h('div', { class: 'empty-media', dataset: { mediaItems: b.id }, text: names[t] });
+    }
+    if (t === 'link') {
+      return h('a', { class: 'link-block', href: safeUrl(src), target: '_blank', rel: 'noopener noreferrer', text: src });
     }
     if (t === 'image') {
       const fig = h('figure', { class: 'image', style: f.block_width ? { width: f.block_width + 'px' } : {} },
@@ -1316,7 +1320,13 @@ export class Page {
 
     if (b.type === 'code') {
       if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); return; }
-      if (e.key === 'Enter' && !ctrl) { e.preventDefault(); this.kodRowSonu(m, b); return; }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const atEnd = this.codeAtEnd(m, b);
+        if (atEnd && (ctrl || rtText(b.properties.title).endsWith('\n'))) this.codeExit(b);
+        else if (!ctrl) this.kodRowSonu(m, b);
+        return;
+      }
     }
 
     switch (e.key) {
@@ -1391,6 +1401,22 @@ export class Page {
     textWrite(m, newItem);
     setCaret(m, s.a + 1);
     this.textSave(b.id, newItem);
+  }
+
+  codeAtEnd(m, b) {
+    const s = selectionRange(m);
+    return !!s && s.a === s.b && s.a === rtText(b.properties.title).length;
+  }
+
+  codeExit(b) {
+    const text = rtText(b.properties.title).replace(/\n+$/, '');
+    b.properties.title = [[text]];
+    this.refreshBlock(b.id);
+    this.textSave(b.id, b.properties.title);
+    const r = createBlockOps(b.parent_id, { rt: [], placeInfo: { after: b.id } });
+    tx(r.ops);
+    this.refreshParent(b.parent_id);
+    this.focusTo(r.id, 0);
   }
 
   kodRowSonu(m, b) {
