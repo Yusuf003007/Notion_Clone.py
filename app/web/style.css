@@ -2010,3 +2010,5 @@ html.dark .sa-root {
   .sa-root .sa-plan-grid { grid-template-columns: 1fr; }
   .sa-root .sa-options { grid-template-columns: 1fr; }
 }
+
+.sa-root .sa-plan-goals { margin-top: 16px; }

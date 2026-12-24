@@ -740,7 +740,7 @@ function planSetup() {
   const chosen = Object.values(ps.subjects).filter(Boolean).length;
   const generate = h('button', { class: 'sa-send', text: state.busy ? 'Creating plan…' : 'Create Study Plan', onclick: () => generatePlan() });
   generate.disabled = state.busy || chosen === 0;
-  const goals = h('textarea', { class: 'sa-input', rows: 2, placeholder: 'Goals, e.g. finish chapter 5 before Friday', spellcheck: false });
+  const goals = h('textarea', { class: 'sa-input sa-plan-goals', rows: 2, placeholder: 'Goals, e.g. finish chapter 5 before Friday', spellcheck: false });
   goals.value = ps.goals;
   goals.addEventListener('input', () => { ps.goals = goals.value; });
   return h('section', { class: 'sa-card sa-chat sa-summarizer' },
