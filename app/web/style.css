@@ -1352,3 +1352,6 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .meeting-welcome { display: flex; flex-direction: column; gap: 4px; margin: var(--space-4, 16px) 0 var(--space-3, 12px); }
 .meeting-welcome strong { font-size: var(--text-xl, 20px); color: var(--ink, #2d2a3e); }
 .meeting-welcome span { color: var(--ink-muted, #6f6b86); font-size: var(--text-sm, 14px); }
+
+/* Meeting note: agenda duration badge */
+.meeting-duration { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .85); color: #5b3fb5; font-size: 12px; white-space: nowrap; vertical-align: middle; }

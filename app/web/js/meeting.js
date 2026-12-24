@@ -1,9 +1,9 @@
 // Meeting note layout. The sections of a meeting note (Agenda, Notes, To-do items, Decisions)
 // are grouped into cards. Only the wrapper elements change: the blocks themselves, their data
 // and their handlers stay as the editor rendered them.
-import { tx, emit } from './api.js';
+import { B, tx, emit } from './api.js';
 import { createBlockOps } from './editor.js';
-import { notify } from './ui.js';
+import { notify, menu } from './ui.js';
 
 const SECTIONS = {
   'agenda': 'agenda',
@@ -72,6 +72,7 @@ export function layoutMeetingNote(page, { pageId, onAddDecision } = {}) {
     }
     for (const item of group.items) body.append(item);
     if (group.key === 'todo') addTodoTools(head, body, pageId);
+    if (group.key === 'agenda') addAgendaTools(head, body, pageId);
     card.append(head, body);
     grid.append(card);
   }
@@ -117,4 +118,45 @@ function addTodoTools(head, body, pageId) {
       .catch(err => notify(err.message, 'error'));
   });
   head.append(add);
+}
+
+// Agenda card: each item can carry a duration (stored in the block format as "15 min").
+// The duration is shown as a badge. "+ Add agenda item" asks for the duration first.
+const AGENDA_DURATIONS = [15, 30, 45, 60];
+
+function addAgendaTools(head, body, pageId) {
+  for (const item of body.querySelectorAll(':scope > .block.type-bulleted_list')) {
+    const duration = B[item.dataset.id]?.format?.duration;
+    const inner = item.querySelector(':scope > .block-inner');
+    if (!duration || !inner || inner.querySelector('.meeting-duration')) continue;
+    const badge = document.createElement('span');
+    badge.className = 'meeting-duration';
+    badge.textContent = duration;
+    inner.append(badge);
+  }
+  if (!pageId) return;
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'meeting-card-action';
+  add.textContent = '+ Add agenda item';
+  add.addEventListener('click', () => {
+    menu(add, AGENDA_DURATIONS.map(minutes => ({
+      name: `${minutes} min`,
+      icon: '⏱',
+      click: () => insertAgendaItem(pageId, body, `${minutes} min`),
+    })), { width: 160 });
+  });
+  head.append(add);
+}
+
+function insertAgendaItem(pageId, body, duration) {
+  const items = body.querySelectorAll(':scope > .block.type-bulleted_list');
+  const last = items[items.length - 1]?.dataset.id;
+  const created = createBlockOps(pageId, {
+    type: 'bulleted_list', rt: [['New agenda item']], format: { duration },
+    placeInfo: last ? { after: last } : {},
+  });
+  tx(created.ops)
+    .then(() => emit('go', pageId))
+    .catch(err => notify(err.message, 'error'));
 }
