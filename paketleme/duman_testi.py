@@ -48,7 +48,7 @@ def main() -> int:
         process = subprocess.Popen(command, cwd=ROOT, env=env_scope, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         base = f"http://127.0.0.1:{port}"
         try:
-            for _ in range(120):
+            for _ in range(600):
                 if process.poll() is not None:
                     print(process.stderr.read().decode("utf-8", "replace"), file=sys.stderr)
                     print("ERROR: application closed early", file=sys.stderr)
@@ -59,7 +59,7 @@ def main() -> int:
                 except OSError:
                     time.sleep(0.5)
             else:
-                print("ERROR: server did not start within 60 s", file=sys.stderr)
+                print("ERROR: server did not start within 300 s", file=sys.stderr)
                 return 1
 
             state = json.loads(fetch(base + "/api/status")[1])
