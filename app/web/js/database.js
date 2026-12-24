@@ -8,10 +8,10 @@ export const PROP_TYPES = [
   ['text', 'Text', '≡'], ['number', 'Number', '#'], ['select', 'Select', '◉'], ['multi_select', 'Multi-select', '☰'],
   ['status', 'Status', '◐'], ['date', 'Date', '📅'], ['person', 'Person', '👤'], ['file', 'File', '📎'],
   ['checkbox', 'Checkbox', '☑'], ['url', 'URL', '🔗'], ['email', 'Email', '@'], ['phone', 'Phone', '☎'],
-  ['formula', 'Formula', 'Σ'], ['relation', 'Relation', '↗'], ['rollup', 'Toplama', '∑'],
+  ['formula', 'Formula', 'Σ'], ['relation', 'Relation', '↗'], ['rollup', 'Rollup', '∑'],
   ['created_time', 'Creation time', '🕘'], ['created_by', 'Created by', '👤'],
   ['last_edited_time', 'Last edited', '🕘'], ['last_edited_by', 'Last edited by', '👤'], ['last_visited_time', 'Last visited', '👁'],
-  ['unique_id', 'Unique ID', '№'], ['place', 'Place', '📍'], ['button', 'Buton', '⏺'], ['verification', 'Verification', '✔'],
+  ['unique_id', 'Unique ID', '№'], ['place', 'Place', '📍'], ['button', 'Button', '⏺'], ['verification', 'Verification', '✔'],
 ];
 const TYPE = Object.fromEntries(PROP_TYPES.map(([t, label, icon]) => [t, { name: label, icon }]));
 TYPE.title = { name: 'Title', icon: 'Aa' };
