@@ -504,6 +504,17 @@ export function openTemplateMenu(target, pageId, edge) {
 
 // search filters: parent page, created by, date, titles only, trash
 const SEARCH_DATES = [['', 'Any time'], ['today', 'Today'], ['the_past_week', 'Last 7 days'], ['the_past_month', 'Last 30 days'], ['the_past_year', 'Last year']];
+const SEARCH_RECENT_KEY = 'search-recent';
+const SEARCH_KIND = { page: 'Page', collection_view_page: 'Database', collection_view: 'Database', todo: 'Task' };
+const recentSearches = () => {
+  try { return JSON.parse(localStorage.getItem(SEARCH_RECENT_KEY) || '[]').filter(x => typeof x === 'string').slice(0, 10); }
+  catch { return []; }
+};
+const saveRecentSearch = q => {
+  if (!q) return;
+  const list = [q, ...recentSearches().filter(x => x !== q)].slice(0, 10);
+  try { localStorage.setItem(SEARCH_RECENT_KEY, JSON.stringify(list)); } catch { }
+};
 const SEARCH_ORDER = [['alaka', 'Best match'], ['new', 'Recently edited'], ['old', 'Least recently edited'], ['created', 'Recently created']];
 let searchFilters = { title: false, trash: false, ancestor: '', who: '', edit: '', created: '', order: 'alaka' };
 
@@ -546,15 +557,20 @@ export function openSearch() {
     items.forEach((o, j) => o.el.classList.toggle('active', j === selected));
     items[selected]?.el.scrollIntoView({ block: 'nearest' });
   };
-  const openIt = o => { m.close(); emit('go', o.page, { block: o.block }); if (o.block && o.block !== o.page) setTimeout(() => emit('go-to-block', o.block), 300); };
+  const openIt = o => {
+    if (o.query !== undefined) { input.value = o.query; lookup(); return; }
+    saveRecentSearch(input.value.trim());
+    m.close(); emit('go', o.page, { block: o.block }); if (o.block && o.block !== o.page) setTimeout(() => emit('go-to-block', o.block), 300);
+  };
   const show = (list, title) => {
     outcome.innerHTML = '';
     items = [];
     if (title) outcome.append(h('div', { class: 'menu-title', text: title }));
     for (const x of list) {
       const el = h('div', { class: 'search-item' }, h('span', { class: 'sidebar-icon', text: x.icon || '📄' }),
-        h('div', { class: 'search-text' }, h('div', { class: 'search-title', text: x.title }), x.part ? h('div', { class: 'search-part', html: x.part }) : null));
-      const o = { el, page: x.page, block: x.block };
+        h('div', { class: 'search-text' }, h('div', { class: 'search-title', text: x.title }), x.part ? h('div', { class: 'search-part', html: x.part }) : null),
+        x.kind ? h('span', { class: 'search-kind muted', text: x.kind, style: { marginLeft: 'auto', fontSize: '12px', alignSelf: 'center' } }) : null);
+      const o = { el, page: x.page, block: x.block, query: x.query };
       el.addEventListener('click', () => openIt(o));
       el.addEventListener('mousemove', () => markAs(items.indexOf(o)));
       outcome.append(el);
@@ -566,6 +582,8 @@ export function openSearch() {
   const lookup = async () => {
     const q = input.value.trim();
     if (!q && !filterVar()) {
+      const recent = recentSearches();
+      if (recent.length) { show(recent.map(text => ({ icon: '🕘', title: text, query: text })), 'Recent searches'); return; }
       const v = await request('/edges/' + appState.spaceId);
       show(v.last_time.map(s => ({ ...s, page: s.id })), 'Recently visited');
       return;
@@ -576,16 +594,17 @@ export function openSearch() {
     if (F.trash) prm.set('trash', '1');
     const list = await request('/search?' + prm);
     show(list.map(x => ({
-      page: x.page_id, block: x.id, icon: x.type === 'page' ? x.icon : null,
+      page: x.page_id, block: x.id, icon: x.type === 'page' ? x.icon : null, kind: SEARCH_KIND[x.type] || 'Note',
       title: x.page_id === x.id ? x.title : x.page_title,
       part: esc(x.part || '').replace(/&lt;mark&gt;/g, '<mark>').replace(/&lt;\/mark&gt;/g, '</mark>'),
-    })), `${list.length} result` + (F.trash ? ' · in trash' : ''));
+    })), `${list.length} ${list.length === 1 ? 'result' : 'results'}` + (F.trash ? ' · in trash' : ''));
   };
   input.addEventListener('input', () => { clearTimeout(timestamp); timestamp = setTimeout(lookup, 120); });
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { e.preventDefault(); markAs(selected + 1); }
     if (e.key === 'ArrowUp') { e.preventDefault(); markAs(selected - 1); }
     if (e.key === 'Enter' && items[selected]) { e.preventDefault(); openIt(items[selected]); }
+    else if (e.key === 'Enter') saveRecentSearch(input.value.trim());
   });
   drawChips();
   const m = modal(h('div', { class: 'search' }, input, chips, outcome,

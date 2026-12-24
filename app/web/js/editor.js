@@ -20,45 +20,49 @@ const PLACEHOLDER = {
 
 export const TYPE_NAMES = {
   text: ['Text', 'Aa'], heading1: ['Title 1', 'H1'], heading2: ['Title 2', 'H2'], heading3: ['Title 3', 'H3'], heading4: ['Title 4', 'H4'],
-  bulleted_list: ['Madde checked list', '•'], numbered_list: ['Numbered list', '1.'], todo: ['To-do items', '☑'],
+  bulleted_list: ['Bulleted list', '•'], numbered_list: ['Numbered list', '1.'], todo: ['To-do items', '☑'],
   toggle: ['Dropdown list', '▸'], quote: ['Quote', '❝'], callout: ['Callout', '💡'], code: ['Code', '</>'],
   page: ['Page', '📄'], drawing: ['Drawing', '✎'],
 };
 
+const MEDIA_MIME = { image: /^image\//, video: /^video\//, audio: /^audio\//, pdf: /^application\/pdf$/ };
+const MEDIA_LABEL = { image: 'image', video: 'video', audio: 'audio', pdf: 'PDF' };
+
 const COMMANDS = [
   { title: 'Basic blocks' },
-  { type: 'text', name: 'Text', icon: 'Aa', keyword: 'text plain paragraph', description: 'Plain metinle type' },
+  { type: 'text', name: 'Text', icon: 'Aa', keyword: 'text plain paragraph', description: 'Plain text block' },
   { type: 'page', name: 'Page', icon: '📄', keyword: 'page sub page', description: 'Place inside a page' },
   { operation: 'page_link', name: 'Link to page', icon: '↗', keyword: 'link to page page connection alias shortcut', description: 'Block that links to an existing page' },
   { type: 'todo', name: 'To-do list', icon: '☑', keyword: 'todo checkbox task', description: 'Checkbox tasks' },
   { type: 'heading1', name: 'Title 1', icon: 'H1', keyword: 'h1 heading title', description: 'Large section heading' },
-  { type: 'heading2', name: 'Title 2', icon: 'H2', keyword: 'h2 heading title', description: 'Orta section title' },
+  { type: 'heading2', name: 'Title 2', icon: 'H2', keyword: 'h2 heading title', description: 'Medium section title' },
   { type: 'heading3', name: 'Title 3', icon: 'H3', keyword: 'h3 heading title', description: 'Small section title' },
-  { type: 'heading4', name: 'Title 4', icon: 'H4', keyword: 'h4 heading title', description: 'En small section title' },
-  { type: 'bulleted_list', name: 'Madde checked list', icon: '•', keyword: 'bullet list ul' },
+  { type: 'heading4', name: 'Title 4', icon: 'H4', keyword: 'h4 heading title', description: 'Smallest section title' },
+  { type: 'bulleted_list', name: 'Bulleted list', icon: '•', keyword: 'bullet list ul' },
   { type: 'numbered_list', name: 'Numbered list', icon: '1.', keyword: 'numbered list ol number' },
   { type: 'toggle', name: 'Dropdown list', icon: '▸', keyword: 'toggle collapse' },
   { type: 'quote', name: 'Quote', icon: '❝', keyword: 'quote quote' },
   { type: 'divider', name: 'Divider', icon: '—', keyword: 'divider line hr separate' },
   { type: 'callout', name: 'Callout', icon: '💡', keyword: 'callout not warning' },
-  { type: 'table', name: 'Basit table', icon: '▦', keyword: 'table table izgara' },
+  { type: 'table', name: 'Simple table', icon: '▦', keyword: 'table table grid' },
   { type: 'heading1', format: { toggleable: true }, name: 'Dropdown title 1', icon: '▸H1', keyword: 'toggle heading dropdown title h1' },
   { type: 'heading2', format: { toggleable: true }, name: 'Dropdown title 2', icon: '▸H2', keyword: 'toggle heading dropdown title h2' },
   { type: 'heading3', format: { toggleable: true }, name: 'Dropdown title 3', icon: '▸H3', keyword: 'toggle heading dropdown title h3' },
   { type: 'heading4', format: { toggleable: true }, name: 'Dropdown title 4', icon: '▸H4', keyword: 'toggle heading dropdown title h4' },
   { operation: 'template', name: 'From template', icon: '📋', keyword: 'template template', description: 'Apply a saved template to this page' },
   { operation: 'meeting', name: 'Meeting note', icon: '🎙', keyword: 'meeting meeting notes agenda', description: 'Agenda, notes, to-dos, decisions' },
-  { title: 'Medya' },
-  { type: 'image', name: 'Image', icon: '🖼', keyword: 'image image foto gorsel' },
+  { title: 'Media' },
+  { type: 'image', name: 'Image', icon: '🖼', keyword: 'image image photo picture' },
   { type: 'video', name: 'Video', icon: '🎬', keyword: 'video youtube' },
-  { type: 'file', name: 'File', icon: '📎', keyword: 'file file ek' },
-  { type: 'audio', name: 'Ses', icon: '🎵', keyword: 'audio sound music mp3 record' },
-  { type: 'pdf', name: 'PDF', icon: '📕', keyword: 'pdf belge dokuman' },
+  { type: 'file', name: 'File', icon: '📎', keyword: 'file file attachment' },
+  { type: 'audio', name: 'Audio', icon: '🎵', keyword: 'audio sound music mp3 record' },
+  { type: 'pdf', name: 'PDF', icon: '📕', keyword: 'pdf document' },
   { type: 'bookmark', name: 'Bookmark', icon: '🔖', keyword: 'bookmark link connection' },
+  { type: 'link', name: 'Link', icon: '🔗', keyword: 'link url web address', description: 'Paste a web address' },
   { type: 'embed', name: 'Embedded content', icon: '🧩', keyword: 'embed iframe embed' },
   { type: 'code', name: 'Code', icon: '</>', keyword: 'code code snippet' },
-  { type: 'drawing', name: 'Drawing', icon: '✎', keyword: 'drawing sketch doodle pen', description: 'Serbest elle drawing tuvali' },
-  { operation: 'import', name: 'Import content', icon: '📥', keyword: 'import bring in markdown csv', description: 'Markdown ya da CSV file' },
+  { type: 'drawing', name: 'Drawing', icon: '✎', keyword: 'drawing sketch doodle pen', description: 'Freehand drawing canvas' },
+  { operation: 'import', name: 'Import content', icon: '📥', keyword: 'import bring in markdown csv', description: 'Markdown or CSV file' },
   { title: 'Database' },
   { db: 'table', name: 'Table view', icon: '▤', keyword: 'database database table table' },
   { db: 'board', name: 'Board view', icon: '▥', keyword: 'database board kanban board' },
@@ -514,7 +518,7 @@ export class Page {
     url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) choice(url.value.trim()); });
     const p = popover(target, h('div', { class: 'cover-picker' },
       h('div', { class: 'menu-title', text: 'Colors and gradients' }), gridEl,
-      h('div', { class: 'menu-title', text: 'Upload ya da connection' }),
+      h('div', { class: 'menu-title', text: 'Upload or connection' }),
       h('div', { class: 'row' }, h('button', { class: 'button', text: 'File select...', onclick: () => file.click() }), file), url),
     { width: 380 });
   }
@@ -717,7 +721,7 @@ export class Page {
         inner.append(h('div', { class: 'equation' + (tex ? '' : ' empty-media'), html: tex ? texMathml(tex, true) : '∑ Click to add a TeX equation' }));
         break;
       }
-      case 'image': case 'video': case 'file': case 'bookmark': case 'embed': case 'audio': case 'pdf': inner.append(this.mediaDraw(b)); break;
+      case 'image': case 'video': case 'file': case 'bookmark': case 'embed': case 'audio': case 'pdf': case 'link': inner.append(this.mediaDraw(b)); break;
       case 'transclusion_container': case 'transclusion_reference': {
         const source = t === 'transclusion_container' ? id : f.transclusion_reference_pointer?.id;
         el.classList.add('synced');
@@ -817,8 +821,11 @@ export class Page {
     const src = f.display_source;
     const t = b.type;
     if (!src) {
-      const names = { image: '🖼 Add image', video: '🎬 Add video', file: '📎 Attach file', bookmark: '🔖 Add bookmark', embed: '🧩 Add embed', audio: '🎵 Add audio', pdf: '📕 Add PDF' };
+      const names = { image: '🖼 Add image', video: '🎬 Add video', file: '📎 Attach file', bookmark: '🔖 Add bookmark', embed: '🧩 Add embed', audio: '🎵 Add audio', pdf: '📕 Add PDF', link: '🔗 Add link' };
       return h('div', { class: 'empty-media', dataset: { mediaItems: b.id }, text: names[t] });
+    }
+    if (t === 'link') {
+      return h('a', { class: 'link-block', href: safeUrl(src), target: '_blank', rel: 'noopener noreferrer', text: src });
     }
     if (t === 'image') {
       const fig = h('figure', { class: 'image', style: f.block_width ? { width: f.block_width + 'px' } : {} },
@@ -910,12 +917,18 @@ export class Page {
     file.addEventListener('change', async () => {
       const d = file.files[0];
       if (!d) return;
+      const rule = MEDIA_MIME[b.type];
+      if (rule && !rule.test(d.type) && !(b.type === 'pdf' && /\.pdf$/i.test(d.name))) {
+        notify(`This block accepts ${MEDIA_LABEL[b.type]} files only`, 'error');
+        file.value = '';
+        return;
+      }
       try { const r = await fileLoad(d); save(r.url, { file_name: r.name, file_size: r.size }); }
       catch (e) { notify(e.message, 'error'); }
     });
     const p = popover(target, h('div', { class: 'media-picker' },
       lazy ? h('button', { class: 'button blue wide', text: 'File upload', onclick: () => file.click() }) : null, file,
-      lazy ? h('div', { class: 'muted text-center', text: 'ya da' }) : null,
+      lazy ? h('div', { class: 'muted text-center', text: 'or' }) : null,
       url, h('button', { class: 'button wide', text: 'Add link', onclick: () => url.value.trim() && save(url.value.trim()) })),
     { width: 380 });
     setTimeout(() => url.focus(), 0);
@@ -1293,10 +1306,10 @@ export class Page {
     if (!b) return;
     const k = e.key.toLowerCase();
 
+    if (ctrl && e.shiftKey && !e.altKey && k === 'k' && b.type !== 'code') { e.preventDefault(); this.linkAdd(m); return; }
     if (ctrl && !e.shiftKey && !e.altKey) {
       const styleText = { b: ['b'], i: ['i'], u: ['_'], e: ['c'] }[k];
       if (styleText && b.type !== 'code') { e.preventDefault(); this.formatApply(m, styleText); return; }
-      if (k === 'k' && b.type !== 'code') { e.preventDefault(); this.linkAdd(m); return; }
       if (k === 'd') { e.preventDefault(); this.multiply([id]); return; }
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -1316,7 +1329,13 @@ export class Page {
 
     if (b.type === 'code') {
       if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); return; }
-      if (e.key === 'Enter' && !ctrl) { e.preventDefault(); this.kodRowSonu(m, b); return; }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const atEnd = this.codeAtEnd(m, b);
+        if (atEnd && (ctrl || rtText(b.properties.title).endsWith('\n'))) this.codeExit(b);
+        else if (!ctrl) this.kodRowSonu(m, b);
+        return;
+      }
     }
 
     switch (e.key) {
@@ -1391,6 +1410,22 @@ export class Page {
     textWrite(m, newItem);
     setCaret(m, s.a + 1);
     this.textSave(b.id, newItem);
+  }
+
+  codeAtEnd(m, b) {
+    const s = selectionRange(m);
+    return !!s && s.a === s.b && s.a === rtText(b.properties.title).length;
+  }
+
+  codeExit(b) {
+    const text = rtText(b.properties.title).replace(/\n+$/, '');
+    b.properties.title = [[text]];
+    this.refreshBlock(b.id);
+    this.textSave(b.id, b.properties.title);
+    const r = createBlockOps(b.parent_id, { rt: [], placeInfo: { after: b.id } });
+    tx(r.ops);
+    this.refreshParent(b.parent_id);
+    this.focusTo(r.id, 0);
   }
 
   kodRowSonu(m, b) {
@@ -1721,7 +1756,7 @@ export class Page {
           fields.push(k, rangeStart, openIt);
         } else if (e.type === 'open') {
           const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Page select' }), ...pages.map(sf => h('option', { value: sf.id, text: (sf.icon || '📄') + ' ' + sf.title, selected: sf.id === e.target })));
-          const url = h('input', { class: 'input small', placeholder: 'ya da https://...', value: /^https?:/.test(e.target || '') ? e.target : '' });
+          const url = h('input', { class: 'input small', placeholder: 'or https://...', value: /^https?:/.test(e.target || '') ? e.target : '' });
           k.addEventListener('change', () => { e.target = k.value; url.value = ''; });
           url.addEventListener('input', () => { e.target = url.value.trim(); });
           fields.push(k, url);
@@ -1825,7 +1860,7 @@ export class Page {
         d('<s>S</s>', 'Strikethrough (Ctrl+Shift+S)', () => this.formatApply(this.toolText, ['s'])),
         d('&lt;/&gt;', 'Kod (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
         d('√x', 'Denklem', () => this.makeSelectionEquation(this.toolText)),
-        d('🔗', 'Link (Ctrl+K)', () => this.linkAdd(this.toolText)),
+        d('🔗', 'Link (Ctrl+Shift+K)', () => this.linkAdd(this.toolText)),
         d('A ▾', 'Color', el => this.colorMenusu(el, selectionRange(this.toolText))),
         h('span', { class: 'tool-separator' }),
         d('💬', 'Comment', () => this.selectionComment(this.toolText)));

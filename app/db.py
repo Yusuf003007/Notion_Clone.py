@@ -18,7 +18,7 @@ BLOCK_TYPES = [
     "text", "heading1", "heading2", "heading3", "heading4", "drawing", "alias",
     "bulleted_list", "numbered_list", "todo", "toggle",
     "quote", "callout", "code", "divider", "equation",
-    "image", "video", "file", "bookmark", "embed",
+    "image", "video", "file", "bookmark", "embed", "link",
     "table", "table_row", "column_list", "column",
     "table_of_contents", "breadcrumb",
     "page", "collection_view", "collection_view_page",
