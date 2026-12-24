@@ -3,6 +3,7 @@
 import { presenceSend } from './live.js';
 import { ICON, iconEl } from './icons.js';
 import { auditLog } from './analytics.js';
+import { aiSettingsUi } from './ai.js';
 import { sidebarSpecial, customizeSidebar, SIDEBAR_ITEMS, helpMenu, SHORTCUTS, startMeetingDetection } from './special.js';
 import { B, appState, op, tx, request, newId, shortId, emit, event, loadPageNames, sendAll, userColor, pageName } from './api.js';
 import { esc } from './rich_text.js';
@@ -799,6 +800,8 @@ export async function settingsPanel() {
     h('div', { class: 'setting-row' }, h('label', { text: 'Your color' }), colors),
     h('h3', { text: 'Shared workspace' }),
     sharedSettingsUi(),
+    h('h3', { text: 'AI' }),
+    aiSettingsUi(),
     h('h3', { text: 'Desktop' }),
     desktopSettingsUi(),
     windowSetting(),
