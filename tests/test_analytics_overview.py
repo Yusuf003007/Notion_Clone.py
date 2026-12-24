@@ -3,6 +3,7 @@
 Uses a new temporary database. Timestamps are built in local time so the day and week
 buckets match what analytics_overview computes.
 """
+import json
 import os
 import sys
 import tempfile
@@ -74,6 +75,52 @@ class OverviewTest(unittest.TestCase):
         result = analytics_overview.overview(self.conn, ms(self.now))
         self.assertEqual(result["total_pages"], 0)
         self.assertTrue(all(d["changes"] == 0 for d in result["daily_activity"]))
+
+    def _collection(self, schema):
+        cid = db.new_id()
+        self.conn.execute(
+            "INSERT INTO collection(id, space_id, schema, parent_id, created_time, last_edited_time)"
+            " VALUES(?, 'space', ?, 'p', 0, 0)", (cid, json.dumps(schema)))
+        return cid
+
+    def _task(self, collection_id, short=None, ticked=None):
+        bid = db.new_id()
+        self.conn.execute(
+            "INSERT INTO block(id, space_id, type, properties, content, format, created_time,"
+            " last_edited_time, created_by_id, last_edited_by_id, alive, collection_id)"
+            " VALUES(?, 'space', 'page', '{}', '[]', '{}', 0, 0, 'u', 'u', 1, ?)", (bid, collection_id))
+        if short is not None and ticked is not None:
+            self.conn.execute(
+                "INSERT INTO block_property_value(id, space_id, parent_id, property_short_id, property_value)"
+                " VALUES(?, 'space', ?, ?, ?)", (db.new_id(), bid, short, json.dumps(ticked)))
+        return bid
+
+    def test_tasks_counted_by_done_checkbox(self):
+        cid = self._collection({"dn01": {"name": "Done", "type": "checkbox"}})
+        self._task(cid, "dn01", True)
+        self._task(cid, "dn01", False)
+        self._task(cid)                      # no checkbox value at all counts as open
+        result = analytics_overview.overview(self.conn, ms(self.now))
+        self.assertEqual(result["tasks"], {"done": 1, "open": 2})
+
+    def test_collection_without_done_is_ignored(self):
+        cid = self._collection({"ti01": {"name": "Title", "type": "title"}})
+        self._task(cid)
+        result = analytics_overview.overview(self.conn, ms(self.now))
+        self.assertEqual(result["tasks"], {"done": 0, "open": 0})
+
+    def test_done_must_be_checkbox(self):
+        cid = self._collection({"st01": {"name": "Done", "type": "select"}})
+        self._task(cid, "st01", True)
+        result = analytics_overview.overview(self.conn, ms(self.now))
+        self.assertEqual(result["tasks"], {"done": 0, "open": 0})
+
+    def test_trashed_tasks_ignored(self):
+        cid = self._collection({"dn01": {"name": "Done", "type": "checkbox"}})
+        bid = self._task(cid, "dn01", True)
+        self.conn.execute("UPDATE block SET alive = 0 WHERE id = ?", (bid,))
+        result = analytics_overview.overview(self.conn, ms(self.now))
+        self.assertEqual(result["tasks"], {"done": 0, "open": 0})
 
 
 if __name__ == "__main__":
