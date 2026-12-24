@@ -545,6 +545,18 @@ def _rollup(conn, definition: dict, targets: list[str]):
     aggregate = definition.get("function", "count")
     if aggregate == "count":
         return float(len(targets))
+    if aggregate == "percent_done":
+        # Share of related rows whose checkbox property is ticked, 0-100, one decimal.
+        # Used for subtask progress: the parent's relation lists its subtasks.
+        target_short = definition.get("target_property")
+        if not targets or not isinstance(target_short, str) or not target_short:
+            return None
+        placeholders = ",".join("?" * len(targets))
+        ticked = {r["parent_id"] for r in conn.execute(
+            f"SELECT parent_id, property_value FROM block_property_value"
+            f" WHERE property_short_id = ? AND parent_id IN ({placeholders})",
+            [target_short, *targets]).fetchall() if bool(_resolve(r["property_value"], None))}
+        return round(100.0 * len(ticked) / len(targets), 1)
     if not targets:
         return [] if aggregate == "show" else None
     target_short = definition.get("target_property", "title")

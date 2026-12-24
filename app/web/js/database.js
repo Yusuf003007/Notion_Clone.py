@@ -739,7 +739,7 @@ async function editRollup(ctx, short, target) {
   const columnList = await request('/collections');
   const selectRelation = h('select', { class: 'input' }, ...relations.map(([k, x]) => h('option', { value: k, text: x.name, selected: k === definition.relation })));
   const selectTarget = h('select', { class: 'input' });
-  const selectFunction = h('select', { class: 'input' }, ...[['count', 'Count'], ['sum', 'Sum'], ['avg', 'Average'], ['min', 'Minimum'], ['max', 'Maximum'], ['show', 'Show values']]
+  const selectFunction = h('select', { class: 'input' }, ...[['count', 'Count'], ['sum', 'Sum'], ['avg', 'Average'], ['min', 'Minimum'], ['max', 'Maximum'], ['show', 'Show values'], ['percent_done', '% done (checked)']]
     .map(([k, label]) => h('option', { value: k, text: label, selected: k === definition.function })));
   const fillTarget = () => {
     const rel = ctx.sema[selectRelation.value];
