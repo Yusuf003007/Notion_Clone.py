@@ -1435,3 +1435,27 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .course-card-body .type-code { grid-column: 1 / -1; }
 @media (max-width: 600px) { .course-sections { grid-template-columns: 1fr; } }
 .course-card:only-child { grid-column: 1 / -1; }
+
+/* Database pages (Task Tracker and similar): tokens for tabs, toolbar, table card and rows.
+   Status and tag colors come from the data and are not changed here. */
+.page.db-page .db-title { font-size: 28px; letter-spacing: -.02em; color: var(--ink); }
+.page.db-page .db-top { border-bottom: 0; padding: var(--space-2, 8px) 0; gap: var(--space-2, 8px); }
+.page.db-page .db-tabs { gap: 4px; background: var(--surface-hover, #f1f1ef); border-radius: 999px; padding: 3px; }
+.page.db-page .db-tab { padding: 6px 14px; border-radius: 999px; border-bottom: 0; color: var(--ink-muted); }
+.page.db-page .db-tab:hover { background: transparent; }
+.page.db-page .db-tab.active { background: var(--surface-card); color: var(--ink); box-shadow: var(--shadow-soft); font-weight: 600; }
+.page.db-page .db-tool-button { border-radius: 999px; color: var(--ink-muted); transition: background var(--dur-fast, 120ms) var(--ease-out, ease); }
+.page.db-page .db-tool-button:hover { background: var(--surface-hover); }
+.page.db-page .db-tool-button.active { color: var(--accent); background: var(--surface-active, #ebe6ff); }
+.page.db-page .db-search { border: 1px solid var(--surface-hover, #e6e4f0); border-radius: 999px; padding: 4px 12px; background: var(--surface-card); }
+.page.db-page .db-body { background: var(--surface-card); border-radius: var(--radius-lg, 16px); box-shadow: var(--shadow-soft); padding: var(--space-3, 12px) var(--space-3, 12px) var(--space-2, 8px); margin-top: var(--space-3, 12px); }
+.page.db-page .dbtable-row { border-bottom: 1px solid var(--surface-hover, #eeedf5); transition: background var(--dur-fast, 120ms) var(--ease-out, ease); }
+.page.db-page .dbtable-row:hover { background: color-mix(in srgb, var(--surface-hover) 60%, transparent); }
+.page.db-page .dbtable-title .dbtable-cell { color: var(--ink-muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.page.db-page .dbtable-cell { border-right-color: transparent; padding: 8px 10px; }
+.page.db-page .dbtable-cell:hover { background: var(--surface-hover); }
+.page.db-page .dbtable-new, .page.db-page .dbtable-add { color: var(--ink-muted); }
+.page.db-page .dbtable-new:hover { background: var(--surface-hover); }
+.page.db-page .dbtable-calc .dbtable-cell { color: var(--ink-muted); }
+.page.db-page .db-empty { color: var(--ink-muted); }
+@media (prefers-reduced-motion: reduce) { .page.db-page .dbtable-row, .page.db-page .db-tool-button { transition: none; } }

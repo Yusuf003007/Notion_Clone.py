@@ -374,6 +374,8 @@ event.addEventListener('page-drawn', e => {
   const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
   const pageEl = e.detail.page?.shell?.querySelector('.page');
   pageEl?.classList.toggle('meeting-note', isMeetingNote);
+  // Database pages (Task Tracker and the like) get the database theme. Their status and tag colors are unchanged.
+  pageEl?.classList.toggle('db-page', root?.type === 'collection_view_page' && !!root?.collection_id);
   const isClassNotes = isClassNotesPage(root);
   pageEl?.classList.toggle('class-notes-page', isClassNotes);
   if (isClassNotes && pageEl) layoutClassNotes(pageEl).catch(() => {});
