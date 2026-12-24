@@ -85,11 +85,10 @@ export async function workspaceStatsSection() {
   const weekly = bars(d.weekly_activity.map(x => ({ label: 'Week of ' + x.week_start, changes: x.changes })), 'changes');
 
   const projects = d.projects.length
-    ? d.projects.map(p => h('div', { class: 'analytics-row' },
-        h('span', { class: 'analytics-person', text: p.name || 'Untitled' }),
-        p.percent === null
-          ? h('span', { class: 'muted', text: 'No tasks' })
-          : h('span', { class: 'muted', text: `${p.done} / ${p.total} · ${p.percent}%` }),
+    ? d.projects.map(p => h('div', { class: 'workspace-project' },
+        h('div', { class: 'analytics-row' },
+          h('span', { class: 'analytics-person', text: p.name || 'Untitled' }),
+          h('span', { class: 'muted', text: p.percent === null ? 'No tasks' : `${p.done} / ${p.total} · ${p.percent}%` })),
         p.percent === null ? null : h('div', { class: 'progress-track' }, h('div', { class: 'progress-fill', style: { width: p.percent + '%' } }))))
     : [h('div', { class: 'muted small-text', text: 'Add a "Done" checkbox to a database to see project progress.' })];
 
