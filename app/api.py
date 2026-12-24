@@ -15,6 +15,7 @@ from flask import (Blueprint, Flask, Response, abort, current_app, g, jsonify, r
                    send_from_directory)
 
 from .ai_api import ai_api
+from .analytics_api import stats_api
 from . import __version__, notifications as notification, realtime as live, db, formula, desktop, preview, ops, automation, templates as template, queries as query, history as version
 
 mimetypes.add_type("application/javascript", ".js")
@@ -1526,6 +1527,7 @@ def app_create() -> Flask:
     app_bp.json.sort_keys = False   # schema order must be kept (column order)
     app_bp.register_blueprint(api)
     app_bp.register_blueprint(ai_api)
+    app_bp.register_blueprint(stats_api)
 
     desktop.daily_rate()
 
