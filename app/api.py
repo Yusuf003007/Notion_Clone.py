@@ -14,6 +14,7 @@ from urllib.parse import unquote
 from flask import (Blueprint, Flask, Response, abort, current_app, g, jsonify, redirect, request,
                    send_from_directory)
 
+from .ai_api import ai_api
 from . import __version__, notifications as notification, realtime as live, db, formula, desktop, preview, ops, automation, templates as template, queries as query, history as version
 
 mimetypes.add_type("application/javascript", ".js")
@@ -1512,6 +1513,7 @@ def app_create() -> Flask:
         threading.Thread(target=_reminder_loop, name="reminder", daemon=True).start()
     app_bp.json.sort_keys = False   # schema order must be kept (column order)
     app_bp.register_blueprint(api)
+    app_bp.register_blueprint(ai_api)
 
     desktop.daily_rate()
 
