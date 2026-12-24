@@ -1,7 +1,9 @@
 // Class Notes layout. Each child page (a course) becomes a card. The blocks keep their handlers,
-// so opening a course still works. Each card shows how many top-level items the course has,
+// so opening a course still works. "Add a course" creates a real child page under Class Notes. Each card shows how many top-level items the course has,
 // read from the server so the count is right even before a course is opened.
 import { request } from './api.js';
+import { createPage } from './sidebar.js';
+import { notify } from './ui.js';
 
 const CLASS_TITLE = 'Class Notes';
 const TONES = 4;
@@ -18,7 +20,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export async function layoutClassNotes(page) {
+export async function layoutClassNotes(page, { pageId } = {}) {
   if (page.querySelector('.class-hero')) return;
   const blocks = page.querySelector('.blocks');
   if (!blocks) return;
@@ -37,6 +39,15 @@ export async function layoutClassNotes(page) {
     course.classList.add('class-course', `tone-${i % TONES}`);
     grid.append(course);
   });
+  if (pageId) {
+    const add = el('button', 'class-course class-add');
+    add.type = 'button';
+    add.append(el('span', 'class-add-plus', '+'), el('span', 'class-add-title', 'Add a course'), el('span', 'class-add-text', 'Create a new subject'));
+    add.addEventListener('click', () => {
+      createPage(pageId, { title: 'New course' }).catch(err => notify(err.message, 'error'));
+    });
+    grid.append(add);
+  }
   blocks.insertBefore(grid, hero.nextSibling);
 
   // Only the course count is shown: note counts are not reliable until a course has been opened.

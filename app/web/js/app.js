@@ -378,7 +378,7 @@ event.addEventListener('page-drawn', e => {
   pageEl?.classList.toggle('db-page', root?.type === 'collection_view_page' && !!root?.collection_id);
   const isClassNotes = isClassNotesPage(root);
   pageEl?.classList.toggle('class-notes-page', isClassNotes);
-  if (isClassNotes && pageEl) layoutClassNotes(pageEl).catch(() => {});
+  if (isClassNotes && pageEl) layoutClassNotes(pageEl, { pageId: root.id }).catch(() => {});
   const isCourse = !isClassNotes && isCoursePage(root);
   pageEl?.classList.toggle('course-page', isCourse);
   if (isCourse && pageEl) layoutCoursePage(pageEl);

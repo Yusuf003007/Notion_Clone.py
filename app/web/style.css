@@ -1481,3 +1481,11 @@ html.dark .page-holder:has(.page.db-page) { background: var(--surface-page); }
 .global-calendar .cal-item:hover { background: var(--surface-hover); }
 .global-calendar .cal-more { color: var(--accent); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .global-calendar .cal-cell { transition: none; } }
+
+/* Class Notes: "Add a course" card (a real button that creates a child page) */
+.class-add { border: 2px dashed var(--surface-active, #d8d2f5); background: transparent; box-shadow: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; cursor: pointer; font: inherit; text-align: left; color: var(--ink); transition: background var(--dur-fast, 120ms) var(--ease-out, ease); }
+.class-add:hover { background: var(--surface-hover); }
+.class-add:focus-visible { outline: 2px solid var(--focus-ring, #6b8cff); outline-offset: 2px; }
+.class-add-plus { font-size: 24px; line-height: 1; color: var(--accent); }
+.class-add-title { font-weight: 700; font-size: 16px; }
+.class-add-text { font-size: 13px; color: var(--ink-muted); }
