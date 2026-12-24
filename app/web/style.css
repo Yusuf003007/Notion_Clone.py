@@ -1980,3 +1980,35 @@ html.dark .sa-root {
   .sa-root .sa-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+
+/* summarizer */
+.sa-root .sa-chip.active { outline: 2px solid var(--sa-purple); }
+.sa-root .sa-note-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; max-height: 240px; overflow-y: auto; }
+.sa-root .sa-note { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--sa-card); cursor: pointer; }
+.sa-root .sa-result { margin-top: 16px; padding: 16px; border-radius: 18px; background: var(--sa-card); }
+.sa-root .sa-result h4 { margin: 0 0 8px; }
+.sa-root .sa-summarizer .sa-composer { align-items: center; justify-content: space-between; }
+
+/* quiz and study planner */
+.sa-root .sa-small { font-size: 12px; }
+.sa-root .sa-q { padding: 14px; border-radius: 16px; background: var(--sa-card); margin-top: 10px; }
+.sa-root .sa-q-text { margin: 0 0 10px; }
+.sa-root .sa-q-type { font-size: 12px; color: var(--sa-muted); }
+.sa-root .sa-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sa-root .sa-option { border: 1px solid var(--sa-purple); border-radius: 12px; padding: 10px; background: var(--sa-lav); color: var(--sa-ink); font: inherit; text-align: left; cursor: pointer; }
+.sa-root .sa-option:disabled { cursor: default; }
+.sa-root .sa-option.correct { background: var(--sa-mint); border-color: #3FA37A; }
+.sa-root .sa-option.wrong { background: var(--sa-pink); border-color: #D2567E; }
+.sa-root .sa-feedback { margin: 8px 0 0; font-weight: 600; }
+.sa-root .sa-subjects { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.sa-root .sa-subject-fields { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 6px 4px; }
+.sa-root .sa-subject-fields input, .sa-root .sa-subject-fields select { font: inherit; border-radius: 10px; padding: 4px 8px; border: 1px solid var(--sa-purple); background: var(--sa-card); color: var(--sa-ink); }
+.sa-root .sa-plan-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.sa-root .sa-plan-day { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 14px; background: var(--sa-card); min-width: 0; }
+.sa-root .sa-plan-item { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; background: var(--sa-lav); border-radius: 10px; padding: 6px 8px; }
+@media (max-width: 900px) {
+  .sa-root .sa-plan-grid { grid-template-columns: 1fr; }
+  .sa-root .sa-options { grid-template-columns: 1fr; }
+}
+
+.sa-root .sa-plan-goals { margin-top: 16px; }

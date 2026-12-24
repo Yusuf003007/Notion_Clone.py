@@ -23,7 +23,7 @@ AI_KEY_NAME = "ai_api_key"          # key_value_store entry (never returned to c
 AI_MODEL_NAME = "ai_model"          # key_value_store entry (plain model id, optional)
 DEFAULT_MODEL = "claude-haiku-5-5"
 MAX_INPUT_CHARS = 20_000            # upper bound for any text sent to a provider
-MAX_OUTPUT_TOKENS = 2_000
+MAX_OUTPUT_TOKENS = 4_000   # quizzes and plans are longer than a summary
 TIMEOUT_SECONDS = 60
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
@@ -185,4 +185,130 @@ def chat_reply(conn: sqlite3.Connection, history: list[dict]) -> str:
     """history: [{role: 'user' | 'assistant', content}], ending with the new user message."""
     provider = get_provider(conn)
     return provider.converse(CHAT_SYSTEM, history)
+
+
+# ---- note summaries ---------------------------------------------------------------------
+
+SUMMARY_RULE = (
+    "Use only information found in the notes. If something needed is missing from the notes, say so "
+    "explicitly instead of guessing. Reply in the language of the notes."
+)
+
+SUMMARY_TASKS = {
+    "short": "Write a short summary: 3 to 6 bullet points with the most important ideas.",
+    "detailed": "Write a detailed summary with a heading for each main topic, the key points under it, and examples taken from the notes.",
+    "exam": "Prepare exam preparation notes: main headings, important facts, definitions, worked examples, and points likely to appear on an exam. Mark the most exam-relevant points with a star.",
+    "key_concepts": "List the key concepts as bullet points, each with a one-sentence explanation.",
+    "definitions": "List the important terms as '**Term**: definition' lines, using only definitions that appear in the notes.",
+}
+
+
+def summarize_notes(conn: sqlite3.Connection, kind: str, text: str) -> str:
+    if kind not in SUMMARY_TASKS:
+        raise ValueError("unknown summary kind")
+    provider = get_provider(conn)
+    return provider.complete(SUMMARY_TASKS[kind] + " " + SUMMARY_RULE, text)
+
+
+# ---- quizzes and study plans --------------------------------------------------------------
+
+QUIZ_TYPES = ("multiple_choice", "true_false", "short_answer")
+QUIZ_DIFFICULTIES = ("easy", "medium", "hard")
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _json_reply(text: str) -> dict:
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        raise AIError("The AI reply was not in the expected format. Please try again.")
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        raise AIError("The AI reply was not in the expected format. Please try again.") from None
+    if not isinstance(data, dict):
+        raise AIError("The AI reply was not in the expected format. Please try again.")
+    return data
+
+
+def _text(value, limit: int) -> str:
+    return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _validate_questions(data: dict, types: list[str]) -> list[dict]:
+    raw = data.get("questions")
+    if not isinstance(raw, list) or not raw:
+        raise AIError("The AI did not return any questions. Please try again.")
+    questions = []
+    for item in raw[:20]:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        question = _text(item.get("question"), 400)
+        answer = _text(item.get("answer"), 400)
+        explanation = _text(item.get("explanation"), 400)
+        if kind not in types or not question or not answer:
+            continue
+        if kind == "multiple_choice":
+            options = [_text(o, 200) for o in item.get("options", []) if isinstance(o, str)]
+            options = [o for o in options if o]
+            if len(options) != 4 or answer not in options or len(set(options)) != 4:
+                continue
+        elif kind == "true_false":
+            if answer not in ("True", "False"):
+                continue
+            options = ["True", "False"]
+        else:
+            options = []
+        questions.append({"type": kind, "question": question, "options": options,
+                          "answer": answer, "explanation": explanation})
+    if not questions:
+        raise AIError("The AI questions were not valid. Please try again.")
+    return questions
+
+
+def generate_quiz(conn: sqlite3.Connection, text: str, count: int, difficulty: str, types: list[str]) -> list[dict]:
+    provider = get_provider(conn)
+    system = (
+        f"You write a quiz from the user's notes only. Create {count} questions at {difficulty} difficulty. "
+        f"Use only these question types: {', '.join(types)}. Return ONLY a JSON object of this form: "
+        '{"questions":[{"type":"multiple_choice|true_false|short_answer","question":"...",'
+        '"options":["..."],"answer":"...","explanation":"..."}]}. '
+        "multiple_choice needs exactly 4 options and the answer must be one of them; true_false uses "
+        "the answer True or False; short_answer has an empty options list and the answer is the model answer. "
+        + SUMMARY_RULE
+    )
+    return _validate_questions(_json_reply(provider.complete(system, text)), types)
+
+
+def generate_plan(conn: sqlite3.Connection, text: str, minutes_per_day: int) -> list[dict]:
+    provider = get_provider(conn)
+    system = (
+        "You make a weekly study plan from the user's subjects, exam dates and goals. "
+        f"Each day may use at most {minutes_per_day} minutes in total. Return ONLY a JSON object: "
+        '{"days":[{"day":"Monday","items":[{"subject":"...","topic":"...","minutes":45}]}]} '
+        "with all seven days Monday to Sunday. Give more time to subjects with nearer exams and harder "
+        "difficulty. Use only the subjects that were given. " + SUMMARY_RULE
+    )
+    data = _json_reply(provider.complete(system, text))
+    days = data.get("days")
+    if not isinstance(days, list):
+        raise AIError("The AI plan was not in the expected format. Please try again.")
+    by_day = {}
+    for entry in days:
+        if not isinstance(entry, dict) or entry.get("day") not in WEEKDAYS:
+            continue
+        items = []
+        for item in entry.get("items", []) if isinstance(entry.get("items"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            minutes = item.get("minutes")
+            if not isinstance(minutes, int) or not 5 <= minutes <= minutes_per_day:
+                continue
+            items.append({"subject": _text(item.get("subject"), 80), "topic": _text(item.get("topic"), 120),
+                          "minutes": minutes})
+        by_day[entry["day"]] = items
+    plan = [{"day": d, "items": by_day.get(d, [])[:12]} for d in WEEKDAYS]
+    if not any(day["items"] for day in plan):
+        raise AIError("The AI did not return a usable plan. Please try again.")
+    return plan
 

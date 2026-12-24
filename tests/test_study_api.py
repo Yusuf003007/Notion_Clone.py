@@ -130,3 +130,97 @@ def test_delete_removes_chat_and_its_messages(client, provider):
 def test_unknown_chat_is_404(client, provider):
     assert send(client, "missing", "hello").status_code == 404
     assert client.get(f"{BASE}/missing").status_code == 404
+
+
+def test_summarize_returns_result_for_known_kind(client, monkeypatch):
+    seen = {}
+
+    def summarize(conn, kind, text):
+        seen["kind"], seen["text"] = kind, text
+        return "- point one"
+
+    monkeypatch.setattr(ai, "summarize_notes", summarize)
+    response = client.post("/api/study/summarize", json={"kind": "short", "text": "Notes about OOP"})
+    assert response.status_code == 200
+    assert response.get_json() == {"kind": "short", "result": "- point one"}
+    assert seen == {"kind": "short", "text": "Notes about OOP"}
+
+
+def test_summarize_rejects_bad_input(client, monkeypatch):
+    monkeypatch.setattr(ai, "summarize_notes", lambda conn, kind, text: "x")
+    assert client.post("/api/study/summarize", json={"kind": "nope", "text": "a"}).status_code == 400
+    assert client.post("/api/study/summarize", json={"kind": "short", "text": "  "}).status_code == 400
+    too_long = "x" * (ai.MAX_INPUT_CHARS + 1)
+    assert client.post("/api/study/summarize", json={"kind": "short", "text": too_long}).status_code == 413
+
+
+def test_summarize_not_connected_is_503(client, monkeypatch):
+    def fail(conn, kind, text):
+        raise ai.AINotConnected("AI is not connected.")
+
+    monkeypatch.setattr(ai, "summarize_notes", fail)
+    response = client.post("/api/study/summarize", json={"kind": "short", "text": "notes"})
+    assert response.status_code == 503
+    assert response.get_json()["connected"] is False
+
+
+def test_saved_summaries_are_listed_and_counted(client):
+    body = {"title": "Short Summary: Networking", "kind": "short", "content": "- subnets", "page_id": "p1"}
+    assert client.post("/api/study/summaries", json=body).status_code == 201
+    result = client.get("/api/study/summaries").get_json()
+    assert result["count"] == 1
+    assert result["summaries"][0]["title"] == "Short Summary: Networking"
+    assert "content" not in result["summaries"][0]
+
+
+def test_save_summary_validates_fields(client):
+    assert client.post("/api/study/summaries", json={"title": "", "kind": "short", "content": "x"}).status_code == 400
+    assert client.post("/api/study/summaries", json={"title": "t", "kind": "bogus", "content": "x"}).status_code == 400
+    assert client.post("/api/study/summaries", json={"title": "t", "kind": "short", "content": ""}).status_code == 400
+
+
+QUIZ = [{"type": "multiple_choice", "question": "Q?", "options": ["a", "b", "c", "d"], "answer": "a", "explanation": ""}]
+
+
+def test_make_quiz_returns_questions_and_validates_input(client, monkeypatch):
+    monkeypatch.setattr(ai, "generate_quiz", lambda conn, text, count, difficulty, types: QUIZ)
+    ok = client.post("/api/study/quiz", json={"text": "notes", "count": 5, "difficulty": "easy", "types": ["multiple_choice"]})
+    assert ok.status_code == 200 and ok.get_json()["questions"] == QUIZ
+    assert client.post("/api/study/quiz", json={"text": "notes", "count": 99}).status_code == 400
+    assert client.post("/api/study/quiz", json={"text": "notes", "difficulty": "insane"}).status_code == 400
+    assert client.post("/api/study/quiz", json={"text": "notes", "types": ["essay"]}).status_code == 400
+    assert client.post("/api/study/quiz", json={"text": " "}).status_code == 400
+
+
+def test_quiz_is_saved_with_results_and_counted(client):
+    quiz = client.post("/api/study/quizzes", json={"title": "Networking", "difficulty": "medium", "questions": QUIZ})
+    assert quiz.status_code == 201
+    quiz_id = quiz.get_json()["id"]
+    assert client.post(f"/api/study/quizzes/{quiz_id}/results", json={"correct": 1, "total": 1}).status_code == 201
+    listed = client.get("/api/study/quizzes").get_json()
+    assert listed["taken"] == 1
+    assert listed["quizzes"][0]["attempts"] == 1
+    assert client.post("/api/study/quizzes/missing/results", json={"correct": 0, "total": 0}).status_code == 404
+    assert client.post(f"/api/study/quizzes/{quiz_id}/results", json={"correct": 3, "total": 1}).status_code == 400
+
+
+def test_plan_generation_and_save(client, monkeypatch):
+    days = [{"day": d, "items": []} for d in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]]
+    monkeypatch.setattr(ai, "generate_plan", lambda conn, text, minutes: days)
+    response = client.post("/api/study/plan", json={"text": "Python exam on Jan 10", "minutes_per_day": 60})
+    assert response.status_code == 200 and len(response.get_json()["days"]) == 7
+    assert client.post("/api/study/plan", json={"text": "x", "minutes_per_day": 5}).status_code == 400
+    assert client.post("/api/study/plans", json={"title": "Week 1", "days": days}).status_code == 201
+    assert client.post("/api/study/plans", json={"title": "Week 1", "days": days[:3]}).status_code == 400
+
+
+def test_validate_quiz_drops_bad_questions(monkeypatch):
+    from app import ai as ai_module
+    raw = {"questions": [
+        {"type": "multiple_choice", "question": "good", "options": ["1", "2", "3", "4"], "answer": "2", "explanation": "e"},
+        {"type": "multiple_choice", "question": "answer not in options", "options": ["1", "2", "3", "4"], "answer": "9"},
+        {"type": "true_false", "question": "tf", "answer": "True"},
+        {"type": "short_answer", "question": "", "answer": "x"},
+    ]}
+    result = ai_module._validate_questions(raw, list(ai_module.QUIZ_TYPES))
+    assert [q["question"] for q in result] == ["good", "tf"]
