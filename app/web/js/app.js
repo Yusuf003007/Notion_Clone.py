@@ -4,8 +4,11 @@ import { h, menu, notify, download, copyToClipboard, timeDiff, isLayerOpen, clos
 import { Page, pageMarkdown, moveOps, loadPage } from './editor.js';
 import { Edge, createPage, pageDelete, duplicatePage, openSearch, importContent, openTemplateMenu, collaborationWindow, diagnosticsWindow } from './sidebar.js';
 import { setupTabs, routeChanged, newTab, closeTab, selectTab, nextTab, refreshTabs, closePageTabs, activeRoute, SPECIAL_ROUTES } from './tabs.js';
-import { renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
+import { createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
 import { drawHomePage } from './home.js';
+import { drawPomodoro } from './pomodoro.js';
+import { drawHabits } from './habits.js';
+import { drawWeeklyPlanner } from './weekplanner.js';
 import { layoutMeetingNote } from './meeting.js';
 import { addDecision } from './decisions.js';
 import { isWelcomePage, layoutWelcomePage } from './welcome.js';
@@ -26,7 +29,7 @@ const preview = new Page($('#peek-body'), { peek: true });
 let activePage = main;
 let panel = null;       // 'comment' | 'history' | null
 let peekId = null;
-let specialRoute = null;   // 'main-page' | 'calendar' | null
+let specialRoute = null;   // 'main-page' | 'calendar' | 'pomodoro' | null
 
 // theme
 function applyTheme() {
@@ -59,7 +62,7 @@ async function openSpecial(id) {
   if (panel) { panel = null; panelDraw(); }
   const holder = $('#special-holder');
   holder.scrollTop = 0;
-  await (id === 'calendar' ? renderCalendar(holder) : drawHomePage(holder));
+  await (id === 'calendar' ? drawWeeklyPlanner(holder) : id === 'pomodoro' ? drawPomodoro(holder) : id === 'habits' ? drawHabits(holder) : drawHomePage(holder));
   localStorage.setItem('last-page', id);
   edge.active(id);
   topBar();
@@ -103,6 +106,7 @@ const gitToRoute = route => { const [id, block] = String(route || 'main-page').s
 // top bar
 function topBar() {
   const headerBar = $('#top-bar');
+  headerBar.classList.toggle('pomodoro-bar', specialRoute === 'pomodoro');
   const d = (icon, title, f, active, text) => h('button', { class: 'top-button' + (active ? ' active' : '') + (text ? ' icon-text' : ' with-icon'), title: title, onclick: e => f(e.currentTarget) },
     h('span', { class: 'top-svg', html: ICON[icon] }), text ? h('span', { text: text }) : null);
   if (specialRoute) {
