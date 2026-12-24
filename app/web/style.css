@@ -1389,3 +1389,11 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .welcome-shortcuts .type-code .block-inner { background: rgba(255, 255, 255, .85); }
 .welcome-more { background: var(--pal-yellow, #fff3c4); }
 .welcome-more .type-quote .block-inner { color: var(--ink, #2d2a3e); }
+
+/* Welcome to Potion: no list markers on steps, key caps under each step */
+.welcome-step .mark { display: none; }
+.welcome-step { flex-direction: column; }
+.welcome-step .block-inner { min-width: 0; }
+.welcome-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.welcome-combo { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ink-muted, #6f6b86); }
+.welcome-combo kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, .12); border-bottom-width: 2px; background: #fff; color: var(--ink, #2d2a3e); font: 600 12px/1.4 var(--font-mono, ui-monospace, Menlo, monospace); text-align: center; box-shadow: 0 1px 0 rgba(0, 0, 0, .05); }

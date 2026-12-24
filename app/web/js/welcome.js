@@ -4,6 +4,13 @@
 
 const WELCOME_TITLE = 'Welcome to Potion';
 const TAGS = ['Learn', 'Organize', 'Be Productive', 'Achieve More'];
+// Keys shown under each "How to use it" step, in the same order as the seeded list.
+const STEP_KEYS = [
+  [['Enter']],
+  [['/']],
+  [['Tab'], ['Shift']],
+  [['Ctrl', 'P'], ['Ctrl', 'Z']],
+];
 const CARDS = {
   'what is this application?': 'info',
   'how to use it': 'steps',
@@ -87,6 +94,24 @@ export function layoutWelcomePage(page) {
         num.className = 'welcome-step-num';
         num.textContent = String(i + 1);
         step.append(num, item);
+        const keys = STEP_KEYS[i];
+        if (keys) {
+          // Key caps for the shortcut this step describes, e.g. [['Ctrl', 'P'], ['Ctrl', 'Z']].
+          const row = document.createElement('div');
+          row.className = 'welcome-keys';
+          for (const combo of keys) {
+            const group = document.createElement('span');
+            group.className = 'welcome-combo';
+            combo.forEach((k, j) => {
+              if (j) group.append(document.createTextNode('+'));
+              const cap = document.createElement('kbd');
+              cap.textContent = k;
+              group.append(cap);
+            });
+            row.append(group);
+          }
+          step.append(row);
+        }
         steps.append(step);
       });
       el.append(steps);
