@@ -186,3 +186,26 @@ def chat_reply(conn: sqlite3.Connection, history: list[dict]) -> str:
     provider = get_provider(conn)
     return provider.converse(CHAT_SYSTEM, history)
 
+
+# ---- note summaries ---------------------------------------------------------------------
+
+SUMMARY_RULE = (
+    "Use only information found in the notes. If something needed is missing from the notes, say so "
+    "explicitly instead of guessing. Reply in the language of the notes."
+)
+
+SUMMARY_TASKS = {
+    "short": "Write a short summary: 3 to 6 bullet points with the most important ideas.",
+    "detailed": "Write a detailed summary with a heading for each main topic, the key points under it, and examples taken from the notes.",
+    "exam": "Prepare exam preparation notes: main headings, important facts, definitions, worked examples, and points likely to appear on an exam. Mark the most exam-relevant points with a star.",
+    "key_concepts": "List the key concepts as bullet points, each with a one-sentence explanation.",
+    "definitions": "List the important terms as '**Term**: definition' lines, using only definitions that appear in the notes.",
+}
+
+
+def summarize_notes(conn: sqlite3.Connection, kind: str, text: str) -> str:
+    if kind not in SUMMARY_TASKS:
+        raise ValueError("unknown summary kind")
+    provider = get_provider(conn)
+    return provider.complete(SUMMARY_TASKS[kind] + " " + SUMMARY_RULE, text)
+

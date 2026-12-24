@@ -29,6 +29,14 @@ TITLE_CHARS = 60
 DEFAULT_TITLE = "New chat"
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS ai_summaries (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    content TEXT NOT NULL,
+    page_id TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ai_conversations (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT 'New chat',
@@ -221,3 +229,75 @@ def send_message(conversation_id: str):
         })
     finally:
         conn.close()
+
+
+@study_api.post("/summarize")
+def summarize():
+    """Summarizes the note text the page sends. The text comes from the user's own notes only."""
+    _local_only()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    kind = data.get("kind")
+    text = data.get("text")
+    if kind not in ai.SUMMARY_TASKS:
+        return _error("Unknown summary type.", 400)
+    if not isinstance(text, str) or not text.strip():
+        return _error("Select at least one note with text.", 400)
+    if len(text) > ai.MAX_INPUT_CHARS:
+        return _error(f"The selected notes are too long ({len(text)} characters, max {ai.MAX_INPUT_CHARS}). Select fewer notes.", 413)
+    conn = _connection()
+    try:
+        result = ai.summarize_notes(conn, kind, text.strip())
+    except ai.AINotConnected as e:
+        return jsonify({"error": str(e), "connected": False}), 503
+    except ai.AIError as e:
+        return _error(str(e), 502)
+    finally:
+        conn.close()
+    return jsonify({"kind": kind, "result": result})
+
+
+@study_api.get("/summaries")
+def list_summaries():
+    conn = _connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, title, kind, page_id, created_at FROM ai_summaries ORDER BY created_at DESC LIMIT 50"
+        ).fetchall()
+        count = conn.execute("SELECT COUNT(*) FROM ai_summaries").fetchone()[0]
+        return jsonify({"count": count, "summaries": [dict(r) for r in rows]})
+    finally:
+        conn.close()
+
+
+@study_api.post("/summaries")
+def save_summary():
+    """Records a summary after its Potion page was created. Stores the title, type, text and page id."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Expected a JSON object.", 400)
+    title = data.get("title")
+    kind = data.get("kind")
+    content = data.get("content")
+    page_id = data.get("page_id") or ""
+    if not isinstance(title, str) or not title.strip() or len(title) > 200:
+        return _error("Title is required (max 200 characters).", 400)
+    if kind not in ai.SUMMARY_TASKS:
+        return _error("Unknown summary type.", 400)
+    if not isinstance(content, str) or not content.strip() or len(content) > 60_000:
+        return _error("Summary content is required.", 400)
+    if not isinstance(page_id, str) or len(page_id) > 64:
+        return _error("Invalid page id.", 400)
+    conn = _connection()
+    try:
+        summary_id = secrets.token_hex(12)
+        conn.execute(
+            "INSERT INTO ai_summaries (id, title, kind, content, page_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (summary_id, title.strip(), kind, content, page_id, _now()),
+        )
+        conn.commit()
+        return jsonify({"id": summary_id}), 201
+    finally:
+        conn.close()
+

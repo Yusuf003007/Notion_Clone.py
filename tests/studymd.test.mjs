@@ -39,3 +39,22 @@ test('empty input gives no blocks', () => {
   assert.deepEqual(parseBlocks(''), []);
   assert.deepEqual(parseBlocks(null), []);
 });
+
+import { pageToMarkdown } from '../app/web/js/studymd.js';
+
+test('note page becomes markdown with headings and list markers', () => {
+  const blocks = {
+    root: { id: 'root', type: 'page', properties: { title: [['Networking']] }, content: ['h', 'p1', 'child', 'dead'] },
+    h: { id: 'h', type: 'heading2', properties: { title: [['Subnetting']] }, content: [] },
+    p1: { id: 'p1', type: 'text', properties: { title: [['A /24 has 254 hosts.']] }, content: [] },
+    child: { id: 'child', type: 'page', properties: { title: [['Routing']] }, content: ['b'] },
+    b: { id: 'b', type: 'bulleted_list', properties: { title: [['Static routes']] }, content: [] },
+    dead: { id: 'dead', type: 'text', alive: false, properties: { title: [['hidden']] }, content: [] },
+  };
+  assert.equal(pageToMarkdown(blocks, 'root'),
+    '# Networking\n## Subnetting\nA /24 has 254 hosts.\n## Routing\n- Static routes');
+});
+
+test('missing root gives empty text', () => {
+  assert.equal(pageToMarkdown({}, 'nope'), '');
+});

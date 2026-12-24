@@ -1980,3 +1980,11 @@ html.dark .sa-root {
   .sa-root .sa-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+
+/* summarizer */
+.sa-root .sa-chip.active { outline: 2px solid var(--sa-purple); }
+.sa-root .sa-note-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; max-height: 240px; overflow-y: auto; }
+.sa-root .sa-note { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--sa-card); cursor: pointer; }
+.sa-root .sa-result { margin-top: 16px; padding: 16px; border-radius: 18px; background: var(--sa-card); }
+.sa-root .sa-result h4 { margin: 0 0 8px; }
+.sa-root .sa-summarizer .sa-composer { align-items: center; justify-content: space-between; }

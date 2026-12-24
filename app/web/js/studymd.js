@@ -64,3 +64,34 @@ export function parseInline(source) {
     return { type: 'code', text: part.slice(1, -1) };
   }).filter(Boolean);
 }
+
+// Turns one note page (the /api/page response's blocks, keyed by id) into Markdown text for the AI.
+// Child pages become "##" headings; list, heading and quote blocks keep their markers.
+const NOTE_PREFIX = {
+  heading1: '# ', heading2: '## ', heading3: '### ', heading4: '#### ',
+  bulleted_list: '- ', numbered_list: '1. ', quote: '> ', todo: '- ',
+};
+
+export function pageToMarkdown(blocks, rootId) {
+  const root = blocks && blocks[rootId];
+  if (!root) return '';
+  const plain = b => (b.properties?.title || [])
+    .map(part => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+    .join('').trim();
+  const lines = [];
+  const visit = (id, depth) => {
+    const b = blocks[id];
+    if (!b || depth > 12 || b.alive === false || b.moved_to_trash) return;
+    const text = plain(b);
+    if (b.type === 'page') {
+      if (text) lines.push('## ' + text);
+    } else if (text) {
+      lines.push((NOTE_PREFIX[b.type] || '') + text);
+    }
+    for (const child of b.content || []) visit(child, depth + 1);
+  };
+  const title = plain(root);
+  if (title) lines.push('# ' + title);
+  for (const child of root.content || []) visit(child, 1);
+  return lines.join('\n');
+}

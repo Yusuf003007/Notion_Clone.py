@@ -1,9 +1,11 @@
 // AI Study Assistant page: a real chat with the configured AI provider, with saved chat history.
 // Nothing is answered locally. Without a configured key the page only explains how to connect AI.
 // Features that are not built yet are shown as disabled "Next stage" controls, never as working buttons.
-import { request } from './api.js';
+import { request, emit, tx, appState } from './api.js';
 import { h, notify } from './ui.js';
-import { parseBlocks, parseInline } from './studymd.js';
+import { parseBlocks, parseInline, pageToMarkdown } from './studymd.js';
+import { createPage } from './sidebar.js';
+import { createBlockOps } from './editor.js';
 
 const STARTERS = [
   'Explain Python OOP.',
@@ -34,6 +36,14 @@ const state = {
   draft: '',
   sending: false,
   loading: false,
+  view: 'chat',          // 'chat' | 'summary'
+  courses: null,         // Class Notes courses (null until loaded)
+  course: null,          // chosen course id
+  selected: new Map(),   // note id -> title
+  kind: 'short',
+  result: null,         // { kind, text, title } after Summarize
+  busy: false,
+  summaries: { count: 0, list: [] },
 };
 
 let root = null;
@@ -48,6 +58,7 @@ export async function drawStudyAssistant(holder) {
     state.status = status;
     state.conversations = list.conversations;
     if (state.conversations.length) await openChat(state.conversations[0].id, false);
+    await loadSummaries().catch(() => {});
   } catch (e) {
     fail(e);
   } finally {
@@ -174,7 +185,7 @@ function hero() {
       h('h1', { text: 'Your Personal Study Copilot ✨' }),
       h('p', { class: 'sa-sub', text: 'Summarize, learn, and plan smarter with AI.' }),
       h('div', { class: 'sa-pills' },
-        pill('Summarize Notes', 'Summarizer', null),
+        pill('Summarize Notes', null, () => switchView('summary')),
         pill('Create Quizzes', 'Quiz generator', null),
         pill('Explain Concepts', null, () => prefill('Explain ')),
         pill('Plan Your Study', 'Study planner', null))));
@@ -196,7 +207,7 @@ function bottomRow() {
 }
 
 function chatColumn() {
-  return h('div', { class: 'sa-column' }, tabs(), chatCard());
+  return h('div', { class: 'sa-column' }, tabs(), state.view === 'summary' ? summaryCard() : chatCard());
 }
 
 function sideColumn() {
@@ -206,9 +217,12 @@ function sideColumn() {
 function tabs() {
   const soon = label => h('button', { class: 'sa-tab', disabled: true, title: NEXT },
     h('span', { text: label }), h('small', { text: 'Soon' }));
+  const tab = (label, view) => h('button', {
+    class: 'sa-tab' + (state.view === view ? ' active' : ''), text: label, onclick: () => switchView(view),
+  });
   return h('div', { class: 'sa-tabs' },
-    h('button', { class: 'sa-tab active', text: 'Chat' }),
-    soon('Summarizer'),
+    tab('Chat', 'chat'),
+    tab('Summarizer', 'summary'),
     soon('Quiz Generator'),
     soon('Study Planner'));
 }
@@ -292,7 +306,7 @@ function quickActions() {
   return h('section', { class: 'sa-card' },
     h('h3', { class: 'sa-card-title', text: 'Quick Actions' }),
     h('div', { class: 'sa-quick-grid' },
-      card('Summarize Notes', '📝', 'lavender', null),
+      card('Summarize Notes', '📝', 'lavender', () => switchView('summary')),
       card('Create Quiz', '🧩', 'mint', null),
       card('Explain Concept', '💡', 'yellow', () => prefill('Explain ')),
       card('Plan Study', '🗓️', 'pink', null)));
@@ -333,7 +347,7 @@ function statsRow() {
     h('div', { class: 'sa-stat-grid' },
       stat('💬', String(state.conversations.length), 'Chats', 'lavender'),
       stat('❓', String(questions), 'Questions asked', 'mint'),
-      stat('📝', '—', 'Notes summarized (next stage)', 'yellow'),
+      stat('📝', String(state.summaries.count), 'Notes summarized', 'yellow'),
       stat('🧩', '—', 'Quizzes completed (next stage)', 'pink')));
 }
 
@@ -341,6 +355,172 @@ function quoteCard() {
   return h('section', { class: 'sa-card sa-quote' },
     h('p', { class: 'sa-quote-mark', text: '“' }),
     h('p', { text: 'Knowledge is the key to a brighter future. 💜' }));
+}
+
+// ---- summarizer ---------------------------------------------------------------------------
+
+const KIND_LABEL = {
+  short: 'Short Summary',
+  detailed: 'Detailed Summary',
+  exam: 'Exam Preparation Notes',
+  key_concepts: 'Key Concepts',
+  definitions: 'Important Definitions',
+};
+
+function findNode(nodes, title) {
+  for (const node of nodes || []) {
+    if (node.title === title) return node;
+    const inside = findNode(node.cocuklar, title);
+    if (inside) return inside;
+  }
+  return null;
+}
+
+async function loadCourses() {
+  const data = await request('/edges/' + appState.spaceId);
+  const classNotes = findNode(data.tree, 'Class Notes');
+  state.courses = classNotes ? classNotes.cocuklar || [] : [];
+}
+
+async function loadSummaries() {
+  const data = await request('/study/summaries');
+  state.summaries = { count: data.count, list: data.summaries };
+}
+
+async function switchView(view) {
+  state.view = view;
+  if (view === 'summary' && state.courses === null) {
+    try { await loadCourses(); } catch (e) { fail(e); }
+  }
+  paint();
+}
+
+function toggleNote(note, on) {
+  if (on) state.selected.set(note.id, note.title);
+  else state.selected.delete(note.id);
+  paint();
+}
+
+// Joins the Markdown of every selected note. Each note is read from the server when summarizing.
+async function selectedNotesText() {
+  const parts = [];
+  for (const id of state.selected.keys()) {
+    const page = await request('/page/' + id + '?visit=0');
+    const md = pageToMarkdown(page.bloklar, id);
+    if (md) parts.push(md);
+  }
+  return parts.join('\n\n---\n\n');
+}
+
+async function summarize() {
+  if (!state.selected.size || state.busy) return;
+  state.busy = true;
+  state.result = null;
+  paint();
+  try {
+    const text = await selectedNotesText();
+    if (!text.trim()) throw new Error('The selected notes have no text yet.');
+    const titles = [...state.selected.values()].join(', ');
+    const data = await request('/study/summarize', { method: 'POST', body: { text, kind: state.kind } });
+    state.result = {
+      kind: data.kind,
+      text: data.result,
+      title: `${KIND_LABEL[data.kind]}: ${titles}`.slice(0, 200),
+    };
+  } catch (e) {
+    fail(e);
+  } finally {
+    state.busy = false;
+    paint();
+  }
+}
+
+// Summary lines become Potion blocks: headings, paragraphs, lists and code.
+function blockItems(block) {
+  if (block.type === 'heading') {
+    const type = block.level === 1 ? 'heading1' : block.level === 2 ? 'heading2' : 'heading3';
+    return [{ type, text: block.text }];
+  }
+  if (block.type === 'p') return block.text.split('\n').filter(Boolean).map(text => ({ type: 'text', text }));
+  if (block.type === 'ul') return block.items.map(text => ({ type: 'bulleted_list', text }));
+  if (block.type === 'ol') return block.items.map(text => ({ type: 'numbered_list', text }));
+  return [{ type: 'code', text: block.text }];
+}
+
+function plainText(text) {
+  return text.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+}
+
+async function saveResult() {
+  const r = state.result;
+  if (!r) return;
+  try {
+    const pageId = await createPage(null, { ac: false, title: r.title });
+    const ops = [];
+    for (const block of parseBlocks(r.text)) {
+      for (const item of blockItems(block)) {
+        ops.push(...createBlockOps(pageId, { type: item.type, rt: [[plainText(item.text)]] }).ops);
+      }
+    }
+    if (ops.length) await tx(ops);
+    await request('/study/summaries', {
+      method: 'POST',
+      body: { title: r.title, kind: r.kind, content: r.text, page_id: pageId },
+    });
+    await loadSummaries();
+    notify('Saved as a Potion page.', 'success');
+    emit('go', pageId);
+  } catch (e) {
+    fail(e);
+  }
+  paint();
+}
+
+function summaryCard() {
+  const children = [h('h3', { class: 'sa-card-title', text: 'Summarize your notes' })];
+  if (state.courses === null) {
+    children.push(h('p', { class: 'sa-muted', text: 'Loading your courses…' }));
+  } else if (!state.courses.length) {
+    children.push(h('p', { class: 'sa-muted', text: 'No courses in Class Notes yet. Add a course and write some notes, then come back here.' }));
+  } else {
+    children.push(h('div', { class: 'sa-chips' }, ...state.courses.map(course => h('button', {
+      class: 'sa-chip' + (state.course === course.id ? ' active' : ''),
+      text: course.title || 'Untitled',
+      onclick: () => { state.course = course.id; paint(); },
+    }))));
+    const current = state.courses.find(c => c.id === state.course);
+    if (current) {
+      const notes = current.cocuklar || [];
+      children.push(notes.length
+        ? h('div', { class: 'sa-note-list' }, ...notes.map(note => h('label', { class: 'sa-note' },
+          h('input', {
+            type: 'checkbox',
+            checked: state.selected.has(note.id) || null,
+            onchange: e => toggleNote(note, e.target.checked),
+          }),
+          h('span', { text: note.title || 'Untitled' }))))
+        : h('p', { class: 'sa-muted', text: 'This course has no notes yet.' }));
+    }
+    children.push(h('div', { class: 'sa-chips' }, ...Object.entries(KIND_LABEL).map(([kind, label]) => h('button', {
+      class: 'sa-chip' + (state.kind === kind ? ' active' : ''),
+      text: label,
+      onclick: () => { state.kind = kind; paint(); },
+    }))));
+    const send = h('button', { class: 'sa-send', text: state.busy ? 'Summarizing…' : 'Summarize', onclick: () => summarize() });
+    send.disabled = state.busy || state.selected.size === 0;
+    children.push(h('div', { class: 'sa-composer' },
+      h('span', { class: 'sa-muted', text: state.selected.size ? `${state.selected.size} note(s) selected` : 'Select one or more notes.' }),
+      send));
+  }
+  if (state.result) {
+    children.push(h('div', { class: 'sa-result' },
+      h('h4', { text: state.result.title }),
+      markdown(state.result.text),
+      h('div', { class: 'sa-msg-actions' },
+        h('button', { class: 'sa-copy', text: 'Copy', onclick: () => copyText(state.result.text) }),
+        h('button', { class: 'sa-copy', text: 'Save as Potion page', onclick: () => saveResult() }))));
+  }
+  return h('section', { class: 'sa-card sa-chat sa-summarizer' }, ...children);
 }
 
 // ---- markdown -----------------------------------------------------------------------------
