@@ -9,7 +9,7 @@ const SOURCE_LABEL = { environment: 'environment variable', settings: 'saved in 
 const FEATURE_LABEL = { summarize: 'Summarize', tasks: 'Extract tasks', rewrite: 'Rewrite', grammar: 'Fix grammar' };
 
 // Text tool: paste text, run one feature, read the result. Only shown while AI is connected.
-function aiTextTool(initialText = '') {
+function aiTextTool(initialText = '', onInsert = null) {
   const holder = h('div', { class: 'ai-tool', style: { display: 'none' } });
   const input = h('textarea', { class: 'input', rows: 5, placeholder: 'Paste text here…', spellcheck: false });
   input.value = initialText;
@@ -19,6 +19,8 @@ function aiTextTool(initialText = '') {
     class: 'button small', text: label, dataset: { feature },
     onclick: () => run(feature, buttons),
   }));
+  const insertButton = h('button', { class: 'button small', text: 'Insert below', disabled: true });
+  if (onInsert) insertButton.addEventListener('click', () => onInsert(resultBox.textContent));
   const busy = (list, on) => list.forEach(b => { b.disabled = on; });
 
   const run = async (feature, list) => {
@@ -27,10 +29,12 @@ function aiTextTool(initialText = '') {
     busy(list, true);
     resultBox.textContent = 'Working…';
     copyButton.disabled = true;
+    insertButton.disabled = true;
     try {
       const data = await request(`/ai/${feature}`, { method: 'POST', body: { text } });
       resultBox.textContent = data.result || '';
       copyButton.disabled = !data.result;
+      insertButton.disabled = !data.result;
     } catch (e) {
       resultBox.textContent = '';
       notify(e.message || 'The AI request failed.', 'error');
@@ -45,16 +49,18 @@ function aiTextTool(initialText = '') {
   holder.append(
     h('div', { class: 'muted small-text', text: 'Run an AI feature on any text. Nothing is saved; the text is sent to the AI provider.' }),
     input,
-    h('div', { class: 'ai-tool-actions' }, ...buttons, copyButton),
+    h('div', { class: 'ai-tool-actions' }, ...buttons, copyButton, ...(onInsert ? [insertButton] : [])),
     resultBox);
   return { holder, show: on => { holder.style.display = on ? '' : 'none'; } };
 }
 
 // Opens the text tool in a dialog with the given text already filled in (used by the block menu).
-export function openAiPanel(text) {
-  const tool = aiTextTool(text);
+// onInsert(resultText) is called from "Insert below"; the dialog closes after it.
+export function openAiPanel(text, onInsert = null) {
+  let dialog = null;
+  const tool = aiTextTool(text, onInsert ? result => { onInsert(result); dialog?.close(); } : null);
   tool.show(true);
-  modal(h('div', { class: 'ai-panel' }, h('h3', { text: 'AI' }), tool.holder), { width: 560 });
+  dialog = modal(h('div', { class: 'ai-panel' }, h('h3', { text: 'AI' }), tool.holder), { width: 560 });
 }
 
 export function aiSettingsUi() {
