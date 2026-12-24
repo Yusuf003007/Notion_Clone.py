@@ -134,12 +134,12 @@ def _rewrite(value, context_key=None, stats=None):
     return value
 
 
-def _backup(conn: sqlite3.Connection) -> None:
+def _backup(conn: sqlite3.Connection, suffix: str = ".before-english-keys.bak") -> None:
     rows = conn.execute("PRAGMA database_list").fetchall()
     path = next((r[2] for r in rows if r[1] == "main"), "")
     if not path or not os.path.exists(path):
         return
-    backup = path + ".before-english-keys.bak"
+    backup = path + suffix
     if not os.path.exists(backup):
         conn.commit()
         shutil.copy2(path, backup)
@@ -338,6 +338,131 @@ def _ensure_meeting_fields(conn: sqlite3.Connection) -> int:
     return changed
 
 
+PRIORITY_FLAG = "task_priority_select_v1"
+PRIORITY_NAMES = ("Priority", "Öncelik")
+PRIORITY_OPTIONS = [
+    {"id": "low", "value": "Low", "color": "gray"},
+    {"id": "medium", "value": "Medium", "color": "yellow"},
+    {"id": "high", "value": "High", "color": "red"},
+]
+
+
+def priority_level(value) -> str | None:
+    """Old numeric priority to the new option id: 1 or less is low, 2 is medium, 3 and up is high.
+    Numeric text is accepted. Anything else returns None and the value is left alone."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if not isinstance(value, (int, float)):
+        return None
+    if value <= 1:
+        return "low"
+    if value < 3:
+        return "medium"
+    return "high"
+
+
+def _rewrite_priority_formula(definition) -> bool:
+    """Formulas that compared the old number (prop("Priority") >= 3) now compare the option name."""
+    if not isinstance(definition, dict) or not isinstance(definition.get("formula"), str):
+        return False
+    formula = definition["formula"]
+    for name in PRIORITY_NAMES:
+        formula = formula.replace(f'prop("{name}") >= 3', f'prop("{name}") == "High"')
+    if formula == definition["formula"]:
+        return False
+    definition["formula"] = formula
+    return True
+
+
+def _task_priority_select(conn: sqlite3.Connection) -> int:
+    """Turns the number property Priority into a select with Low, Medium and High, once.
+    Stored numbers become option ids and formulas read the new option name. The step runs
+    inside one transaction, after the database backup."""
+    if conn.execute("SELECT 1 FROM key_value_store WHERE key = ?", (PRIORITY_FLAG,)).fetchone():
+        return 0
+    _backup(conn, ".before-task-priority.bak")   # own copy: the English-keys backup already exists
+    changed = 0
+    with conn:
+        # Find the number Priority properties: (collection id, property short id) -> definition.
+        targets = {}
+        for coll_id, raw in conn.execute("SELECT id, schema FROM collection").fetchall():
+            try:
+                schema = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(schema, dict):
+                continue
+            for short, definition in schema.items():
+                if isinstance(definition, dict) and definition.get("type") == "number" \
+                        and definition.get("name") in PRIORITY_NAMES:
+                    targets[(coll_id, short)] = definition.get("name")
+
+        # Stored values: numbers to option ids.
+        for (coll_id, short), _name in targets.items():
+            rows = conn.execute(
+                "SELECT v.id, v.property_value FROM block_property_value v"
+                " JOIN block b ON b.id = v.parent_id"
+                " WHERE b.collection_id = ? AND v.property_short_id = ?", (coll_id, short)).fetchall()
+            for row_id, raw in rows:
+                try:
+                    value = json.loads(raw) if raw else None
+                except (TypeError, ValueError):
+                    continue
+                level = priority_level(value)
+                if level is None:
+                    continue
+                conn.execute("UPDATE block_property_value SET property_value = ? WHERE id = ?",
+                             (json.dumps(level), row_id))
+                changed += 1
+
+        # Property definitions in the collection schema JSON: the number becomes a select.
+        for coll_id, raw in conn.execute("SELECT id, schema FROM collection").fetchall():
+            try:
+                schema = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(schema, dict):
+                continue
+            dirty = False
+            for short, definition in schema.items():
+                if (coll_id, short) in targets:
+                    schema[short] = {"name": targets[(coll_id, short)], "type": "select",
+                                     "options": [dict(o) for o in PRIORITY_OPTIONS]}
+                    dirty = True
+                elif _rewrite_priority_formula(definition):
+                    dirty = True
+            if dirty:
+                conn.execute("UPDATE collection SET schema = ? WHERE id = ?",
+                             (json.dumps(schema, ensure_ascii=False), coll_id))
+                changed += 1
+
+        # Property definitions stored one per row.
+        for prop_row_id, parent_id, short, raw in conn.execute(
+                "SELECT id, parent_id, property_short_id, property_schema FROM collection_property_schema"
+        ).fetchall():
+            try:
+                definition = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if (parent_id, short) in targets:
+                definition = {"name": targets[(parent_id, short)], "type": "select",
+                              "options": [dict(o) for o in PRIORITY_OPTIONS]}
+            elif not _rewrite_priority_formula(definition):
+                continue
+            conn.execute("UPDATE collection_property_schema SET property_schema = ? WHERE id = ?",
+                         (json.dumps(definition, ensure_ascii=False), prop_row_id))
+            changed += 1
+
+        conn.execute("INSERT OR REPLACE INTO key_value_store(key, value) VALUES(?, ?)", (PRIORITY_FLAG, "1"))
+    log.info("task priority migration: %d values or definitions changed", changed)
+    return changed
+
+
 def run(conn: sqlite3.Connection) -> bool:
     """Migrates the database once per flag. Every step is idempotent, so a database that
     already got v1 is safely rewritten again for the keys added later (v2). Returns True
@@ -346,6 +471,7 @@ def run(conn: sqlite3.Connection) -> bool:
             r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}:
         return False
     _ensure_meeting_fields(conn)   # idempotent, runs on every startup
+    _task_priority_select(conn)   # own flag, so it runs even when the English-name flags are set
     done = {r[0] for r in conn.execute(
         "SELECT key FROM key_value_store WHERE key IN (?, ?, ?)", (FLAG, FLAG_V2, FLAG_V3)).fetchall()}
     if FLAG in done and FLAG_V2 in done and FLAG_V3 in done:
