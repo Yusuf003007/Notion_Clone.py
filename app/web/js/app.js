@@ -4,7 +4,8 @@ import { h, menu, notify, download, copyToClipboard, timeDiff, isLayerOpen, clos
 import { Page, pageMarkdown, moveOps, loadPage } from './editor.js';
 import { Edge, createPage, pageDelete, duplicatePage, openSearch, importContent, openTemplateMenu, collaborationWindow, diagnosticsWindow } from './sidebar.js';
 import { setupTabs, routeChanged, newTab, closeTab, selectTab, nextTab, refreshTabs, closePageTabs, activeRoute, SPECIAL_ROUTES } from './tabs.js';
-import { drawHomePage, renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
+import { renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
+import { drawHomePage } from './home.js';
 import { commentsPanel, historyPanel } from './panel.js';
 import { startLive, assets } from './live.js';
 import { openChart } from './graph.js';
