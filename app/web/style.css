@@ -1465,3 +1465,19 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 html.dark .page.db-page { background: var(--surface-page); }
 .page-holder:has(> .page.db-page), .page-holder:has(.page.db-page) { background: var(--pal-lavender); }
 html.dark .page-holder:has(.page.db-page) { background: var(--surface-page); }
+
+/* Calendar: tokens for the month grid, day names, today marker and event chips */
+.global-calendar { padding-bottom: var(--space-8, 32px); }
+.global-calendar .cal-top h1 { color: var(--ink); letter-spacing: -.02em; }
+.global-calendar .cal-top .button { border-radius: 999px; }
+.global-calendar .cal-grid { background: var(--surface-card); border: 0; border-radius: var(--radius-lg, 16px); box-shadow: var(--shadow-soft); overflow: hidden; }
+.global-calendar .cal-day-name { background: var(--pal-lavender); color: var(--pal-lavender-ink); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border: 0; padding: 10px 12px; }
+.global-calendar .cal-cell { border: 0; box-shadow: inset -1px -1px 0 var(--surface-hover, #eeedf5); min-height: 120px; transition: background var(--dur-fast, 120ms) var(--ease-out, ease); }
+.global-calendar .cal-cell:hover { background: color-mix(in srgb, var(--surface-hover) 50%, transparent); }
+.global-calendar .cal-cell.outside { background: var(--surface-page); }
+.global-calendar .cal-num { display: inline-block; float: right; min-width: 24px; text-align: center; padding: 2px 6px; border-radius: 999px; color: var(--ink-muted); font-size: 12px; }
+.global-calendar .cal-cell.today .cal-num { background: var(--accent); color: #fff; font-weight: 700; }
+.global-calendar .cal-item { background: var(--pal-lavender); border: 0; box-shadow: none; border-radius: 999px; padding: 2px 10px; color: var(--ink); }
+.global-calendar .cal-item:hover { background: var(--surface-hover); }
+.global-calendar .cal-more { color: var(--accent); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .global-calendar .cal-cell { transition: none; } }
