@@ -140,11 +140,14 @@ def _task_db(conn, block, space_id, an):
         "title": {"name": "Task", "type": "title"},
         "status": {"name": "Status", "type": "status", "options": status_options},
         "tags": {"name": "Tag", "type": "multi_select", "options": tag_options},
-        "priority": {"name": "Priority", "type": "number", "format": "number"},
+        "priority": {"name": "Priority", "type": "select", "options": [
+            {"id": "low", "value": "Low", "color": "gray"},
+            {"id": "medium", "value": "Medium", "color": "yellow"},
+            {"id": "high", "value": "High", "color": "red"}]},
         "due_date": {"name": "Due Date", "type": "date"},
         "done_flag": {"name": "OK", "type": "checkbox"},
         "urgency": {"name": "Urgency", "type": "formula",
-                 "formula": "if(prop(\"Priority\") >= 3, \"High\", \"Normal\")"},
+                 "formula": "if(prop(\"Priority\") == \"High\", \"High\", \"Normal\")"},
     }
     conn.execute(
         "INSERT INTO collection(id, space_id, name, icon, schema, parent_id,"
@@ -187,7 +190,7 @@ def _task_db(conn, block, space_id, an):
     for ad, state, tags, priority, date, done_flag in tasks:
         bid = block("page", ad, parent=page, parent_table="block", collection=column_id)
         for short, raw_value in [
-            ("status", state), ("tags", tags), ("priority", priority),
+            ("status", state), ("tags", tags), ("priority", {1: "low", 2: "medium", 3: "high"}.get(priority)),
             ("due_date", date), ("done_flag", done_flag),
         ]:
             conn.execute(
