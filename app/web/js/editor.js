@@ -2669,6 +2669,11 @@ export class Page {
     if (!this.surukle && e.dataTransfer.files.length) {
       let lastItem = target.id;
       for (const d of e.dataTransfer.files) {
+        const rule = MEDIA_MIME[hb.type];
+        if (rule && !rule.test(d.type) && !(hb.type === 'pdf' && /\.pdf$/i.test(d.name))) {
+          notify(`This block accepts ${MEDIA_LABEL[hb.type]} files only`, 'error');
+          continue;
+        }
         try {
           const r = await fileLoad(d);
           const type = d.type.startsWith('image/') ? 'image' : d.type.startsWith('video/') ? 'video' : 'file';
