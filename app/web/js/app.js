@@ -373,6 +373,7 @@ event.addEventListener('page-drawn', e => {
   pageEl?.classList.toggle('meeting-note', isMeetingNote);
   if (isMeetingNote && pageEl) {
     layoutMeetingNote(pageEl, {
+      pageId: root.id,
       onAddDecision: () => addDecision(root.id, root.collection_id).catch(err => notify(err.message, 'error')),
     });
   }

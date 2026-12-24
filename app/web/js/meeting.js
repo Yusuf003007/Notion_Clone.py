@@ -1,6 +1,9 @@
 // Meeting note layout. The sections of a meeting note (Agenda, Notes, To-do items, Decisions)
 // are grouped into cards. Only the wrapper elements change: the blocks themselves, their data
 // and their handlers stay as the editor rendered them.
+import { tx, emit } from './api.js';
+import { createBlockOps } from './editor.js';
+import { notify } from './ui.js';
 
 const SECTIONS = {
   'agenda': 'agenda',
@@ -18,7 +21,7 @@ function sectionKey(block) {
 
 // Groups every section of the note into a card, keeping the blocks in their original order.
 // Blocks before the first section (the intro callout) stay where they are.
-export function layoutMeetingNote(page, { onAddDecision } = {}) {
+export function layoutMeetingNote(page, { pageId, onAddDecision } = {}) {
   const blocks = page.querySelector('.blocks');
   if (!blocks || blocks.querySelector(':scope > .meeting-sections')) return;
 
@@ -58,7 +61,50 @@ export function layoutMeetingNote(page, { onAddDecision } = {}) {
       head.append(add);
     }
     for (const item of group.items) body.append(item);
+    if (group.key === 'todo') addTodoTools(head, body, pageId);
     card.append(head, body);
     grid.append(card);
   }
+}
+
+// To-do card: a progress line that follows the checkboxes, and an "Add task" action that
+// inserts a new to-do right after the last one in the card.
+function addTodoTools(head, body, pageId) {
+  const progress = document.createElement('div');
+  progress.className = 'meeting-progress';
+  const label = document.createElement('span');
+  const track = document.createElement('div');
+  track.className = 'meeting-progress-track';
+  const fill = document.createElement('div');
+  fill.className = 'meeting-progress-fill';
+  track.append(fill);
+  progress.append(label, track);
+  head.append(progress);
+
+  const update = () => {
+    const todos = [...body.querySelectorAll(':scope > .block.type-todo')];
+    const done = todos.filter(t => t.classList.contains('marked')).length;
+    label.textContent = `${done}/${todos.length} completed`;
+    fill.style.width = todos.length ? `${Math.round((done / todos.length) * 100)}%` : '0%';
+  };
+  new MutationObserver(update).observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  update();
+
+  if (!pageId) return;
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'meeting-card-action';
+  add.textContent = '+ Add task';
+  add.addEventListener('click', () => {
+    const todos = body.querySelectorAll(':scope > .block.type-todo');
+    const last = todos[todos.length - 1]?.dataset.id;
+    const created = createBlockOps(pageId, {
+      type: 'todo', format: { checked: false },
+      placeInfo: last ? { after: last } : {},
+    });
+    tx(created.ops)
+      .then(() => emit('go', pageId)) // reopen the note so the editor redraws it with the new task inside the card
+      .catch(err => notify(err.message, 'error'));
+  });
+  head.append(add);
 }

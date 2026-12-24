@@ -1340,3 +1340,9 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 }
 .meeting-card-action:hover { background: var(--surface-hover, #f1f1ef); }
 .meeting-card-action:focus-visible { outline: 2px solid var(--focus-ring, #6b8cff); outline-offset: 2px; }
+
+/* Meeting note: To-do progress line in the To-do card header */
+.meeting-progress { display: flex; align-items: center; gap: 10px; flex-basis: 100%; font-size: 13px; color: var(--ink-muted, #787774); }
+.meeting-progress-track { flex: 1; height: 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.08); overflow: hidden; }
+.meeting-progress-fill { height: 100%; width: 0; border-radius: inherit; background: var(--pal-mint-ink, #2f8f63); transition: width var(--dur-base, 200ms) var(--ease-out, ease); }
+@media (prefers-reduced-motion: reduce) { .meeting-progress-fill { transition: none; } }
