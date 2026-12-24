@@ -76,27 +76,62 @@ export async function drawHomePage(holder) {
     section('calendar', 'Workspace statistics', await workspaceStatsSection()));
 }
 
-// Calendar (all databases)
-let calendarMonth = null;
+// Calendar (all databases): day, week or month view over the same records
+let calendarView = 'month';
+let calendarAnchor = null;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const weekStart = d => addDays(d, -((d.getDay() + 6) % 7));
+const weekdayShort = d => DAYS[(d.getDay() + 6) % 7];
+
+// First cell date, number of cells and the month used for "outside" shading.
+function calendarRange(anchor) {
+  if (calendarView === 'month') {
+    const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+    return { start: weekStart(first), count: 42, month: first.getMonth() };
+  }
+  if (calendarView === 'week') return { start: weekStart(anchor), count: 7, month: anchor.getMonth() };
+  return { start: anchor, count: 1, month: anchor.getMonth() };
+}
+
+function calendarTitle(anchor, range) {
+  if (calendarView === 'month') return `${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`;
+  if (calendarView === 'week') {
+    const end = addDays(range.start, 6);
+    return `${range.start.getDate()} ${MONTHS[range.start.getMonth()]} – ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
+  }
+  return `${weekdayShort(anchor)}, ${anchor.getDate()} ${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`;
+}
+
+function shiftCalendar(dir) {
+  const a = calendarAnchor;
+  if (calendarView === 'month') calendarAnchor = new Date(a.getFullYear(), a.getMonth() + dir, 1);
+  else if (calendarView === 'week') calendarAnchor = addDays(a, 7 * dir);
+  else calendarAnchor = addDays(a, dir);
+}
+
 export async function renderCalendar(holder) {
-  if (!calendarMonth) { const b = new Date(); calendarMonth = new Date(b.getFullYear(), b.getMonth(), 1); }
+  if (!calendarAnchor) calendarAnchor = new Date();
   holder.innerHTML = '';
-  const first = new Date(calendarMonth);
-  const rangeStart = new Date(first); rangeStart.setDate(1 - ((first.getDay() + 6) % 7));
-  const bit = new Date(rangeStart); bit.setDate(rangeStart.getDate() + 41);
+  const range = calendarRange(calendarAnchor);
+  const last = addDays(range.start, range.count - 1);
   const pageBody = h('div', { class: 'global-calendar' });
-  const setField = n => { calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + n, 1); renderCalendar(holder); };
+  const go = change => { change(); renderCalendar(holder); };
+  const viewButton = (view, label) => h('button', { class: 'button small' + (calendarView === view ? ' active' : ''), text: label, onclick: () => go(() => { calendarView = view; }) });
   pageBody.append(h('div', { class: 'cal-top' },
-    h('h1', { text: `${MONTHS[first.getMonth()]} ${first.getFullYear()}` }), h('span', { class: 'gap' }),
-    h('button', { class: 'button small', text: '‹', title: 'Previous month', onclick: () => setField(-1) }),
-    h('button', { class: 'button small', text: 'Today', onclick: () => { calendarMonth = null; renderCalendar(holder); } }),
-    h('button', { class: 'button small', text: '›', title: 'Next month', onclick: () => setField(1) })),
+    h('h1', { text: calendarTitle(calendarAnchor, range) }), h('span', { class: 'gap' }),
+    viewButton('day', 'Day'), viewButton('week', 'Week'), viewButton('month', 'Month'),
+    h('button', { class: 'button small', text: '‹', title: 'Previous', onclick: () => go(() => shiftCalendar(-1)) }),
+    h('button', { class: 'button small', text: 'Today', onclick: () => go(() => { calendarAnchor = new Date(); }) }),
+    h('button', { class: 'button small', text: '›', title: 'Next', onclick: () => go(() => shiftCalendar(1)) })),
   h('div', { class: 'muted small-text', text: 'All date fields across databases. Click a record to open it in the side panel.' }));
-  const gridEl = h('div', { class: 'cal-grid' }, ...DAYS.map(g => h('div', { class: 'cal-day-name', text: g })));
+  const isMonth = calendarView === 'month';
+  const gridEl = h('div', Object.assign({ class: 'cal-grid' + (isMonth ? '' : ` cal-${calendarView}`) },
+    isMonth ? {} : { style: { gridTemplateColumns: `repeat(${range.count}, minmax(0, 1fr))` } }),
+  ...(isMonth ? DAYS.map(g => h('div', { class: 'cal-day-name', text: g })) : []));
   pageBody.append(gridEl);
   holder.append(pageBody);
   let records = [];
-  try { records = (await request(`/calendar?begin=${keyName(rangeStart)}&done=${keyName(bit)}`)).records; } catch (e) { notify(e.message, 'error'); }
+  try { records = (await request(`/calendar?begin=${keyName(range.start)}&done=${keyName(last)}`)).records; } catch (e) { notify(e.message, 'error'); }
   const daily = new Map();
   for (const k of records) {
     const s = new Date(k.date + 'T00:00:00'), e = new Date((k.end || k.date) + 'T00:00:00');
@@ -107,20 +142,26 @@ export async function renderCalendar(holder) {
     }
   }
   const today = keyName(new Date());
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(rangeStart); d.setDate(rangeStart.getDate() + i);
+  // Month cells show three records and a "+more" menu; week and day cells list all of them.
+  const cap = isMonth ? 3 : Infinity;
+  for (let i = 0; i < range.count; i++) {
+    const d = addDays(range.start, i);
     const a = keyName(d);
     const items = daily.get(a) || [];
-    gridEl.append(h('div', { class: 'cal-cell' + (d.getMonth() !== first.getMonth() ? ' outside' : '') + (a === today ? ' today' : '') },
-      h('div', { class: 'cal-num', text: d.getDate() === 1 ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}` : String(d.getDate()) }),
-      ...items.slice(0, 3).map(k => h('div', { class: 'cal-item', title: `${k.title} · ${k.db}`, onclick: () => emit('open-row', k.id) },
+    const label = isMonth
+      ? (d.getDate() === 1 ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}` : String(d.getDate()))
+      : `${weekdayShort(d)} ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+    const cell = h('div', { class: 'cal-cell' + (isMonth && d.getMonth() !== range.month ? ' outside' : '') + (a === today ? ' today' : '') },
+      h('div', { class: 'cal-num', text: label }),
+      ...items.slice(0, cap).map(k => h('div', { class: 'cal-item', title: `${k.title} · ${k.db}`, onclick: () => emit('open-row', k.id) },
         h('span', { text: k.icon || '•' }), h('span', { class: 'cal-item-name', text: (k.hour ? k.hour + ' ' : '') + k.title }))),
-      items.length > 3 ? h('div', { class: 'cal-more', text: `+${items.length - 3} more`, onclick: parentPageId => menu(parentPageId.currentTarget, items.map(k => ({ name: k.title, icon: k.icon || '•', click: () => emit('open-row', k.id) }))) }) : null));
+      items.length > cap ? h('div', { class: 'cal-more', text: `+${items.length - cap} more`, onclick: e => menu(e.currentTarget, items.map(k => ({ name: k.title, icon: k.icon || '•', click: () => emit('open-row', k.id) }))) }) : null);
     // Clicking an empty part of a day creates a meeting note dated that day.
-    gridEl.lastElementChild.addEventListener('click', parentPageId => {
-      if (parentPageId.target.closest('.cal-item, .cal-more')) return;
+    cell.addEventListener('click', e => {
+      if (e.target.closest('.cal-item, .cal-more')) return;
       createMeetingNote({ dateText: a });
     });
+    gridEl.append(cell);
   }
 }
 
