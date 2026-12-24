@@ -150,6 +150,15 @@ FEATURES = {
 }
 
 
+def check_key(conn: sqlite3.Connection) -> str:
+    """Sends one tiny request to the provider. Returns the model name, or raises AIError."""
+    provider = get_provider(conn)
+    reply = provider.complete("Reply with the single word OK.", "ping")
+    if not reply:
+        raise AIError("The AI provider returned an empty reply.")
+    return provider.model
+
+
 def run_feature(conn: sqlite3.Connection, feature: str, text: str, instruction: str = "") -> str:
     if feature not in FEATURES:
         raise ValueError("unknown feature")

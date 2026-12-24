@@ -124,5 +124,40 @@ class AIApiTest(unittest.TestCase):
         self.assertFalse(any(FAKE_KEY in line for line in logs.output))
 
 
+class AICheckTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.client = app_create().test_client()
+
+    def setUp(self):
+        self.client.delete("/api/ai/key", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+
+    def test_check_without_key_reports_not_connected(self):
+        r = self.client.post("/api/ai/check", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(r.status_code, 503)
+        self.assertFalse(r.get_json()["ok"])
+
+    def test_check_with_key_returns_model(self):
+        self.client.put("/api/ai/key", json={"key": FAKE_KEY}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        with mock.patch("urllib.request.urlopen", return_value=_ok("OK")):
+            r = self.client.post("/api/ai/check", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["ok"])
+        self.assertIn("haiku", r.get_json()["model"])
+
+    def test_check_reports_provider_rejection(self):
+        self.client.put("/api/ai/key", json={"key": FAKE_KEY}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        err = urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b"secret body"))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            r = self.client.post("/api/ai/check", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(r.status_code, 502)
+        self.assertFalse(r.get_json()["ok"])
+        self.assertNotIn("secret body", r.get_data(as_text=True))
+
+    def test_check_is_local_only(self):
+        r = self.client.post("/api/ai/check", environ_base={"REMOTE_ADDR": "10.0.0.5"})
+        self.assertEqual(r.status_code, 403)
+
+
 if __name__ == "__main__":
     unittest.main()

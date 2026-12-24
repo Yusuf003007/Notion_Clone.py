@@ -3,6 +3,7 @@
 - GET    /api/ai/status          connection state (never the key)
 - PUT    /api/ai/key             save API key   (this computer only)
 - DELETE /api/ai/key             remove API key (this computer only)
+- POST   /api/ai/check           check the connection with one tiny request (local only)
 - POST   /api/ai/<feature>       run a writing feature on the given text
 """
 import logging
@@ -88,6 +89,22 @@ def delete_key():
         return jsonify(ai.status(conn))
     finally:
         conn.close()
+
+
+@ai_api.post("/check")
+def check():
+    """Checks the stored or environment key with one tiny provider call. Local only."""
+    _local_only()
+    conn = db.connect()
+    try:
+        model = ai.check_key(conn)
+    except ai.AINotConnected as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    except ai.AIError as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "model": model})
 
 
 @ai_api.post("/<feature>")
