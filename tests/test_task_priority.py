@@ -113,5 +113,24 @@ class PriorityMigrationTest(unittest.TestCase):
         self.assertEqual(self._value(self.rows["one"]), "low")
 
 
+class PrioritySortTest(unittest.TestCase):
+    def setUp(self):
+        self.schema = {PRIORITY: {"name": "Priority", "type": "select", "options": [
+            {"id": "low", "value": "Low"}, {"id": "medium", "value": "Medium"}, {"id": "high", "value": "High"}]}}
+        self.rows = [{"values": {PRIORITY: "high"}}, {"values": {PRIORITY: "low"}},
+                     {"values": {PRIORITY: "medium"}}, {"values": {}}]
+
+    def _order(self, direction):
+        from app import queries
+        sorted_rows = queries.sort_rows(self.rows, [{"property": PRIORITY, "direction": direction}], self.schema)
+        return [r["values"].get(PRIORITY) for r in sorted_rows]
+
+    def test_ascending_follows_option_order(self):
+        self.assertEqual(self._order("ascending"), ["low", "medium", "high", None])
+
+    def test_descending_follows_option_order(self):
+        self.assertEqual(self._order("descending"), [None, "high", "medium", "low"])
+
+
 if __name__ == "__main__":
     unittest.main()
