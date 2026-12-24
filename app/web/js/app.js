@@ -8,6 +8,7 @@ import { renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetect
 import { drawHomePage } from './home.js';
 import { layoutMeetingNote } from './meeting.js';
 import { addDecision } from './decisions.js';
+import { isWelcomePage, layoutWelcomePage } from './welcome.js';
 import { commentsPanel, historyPanel } from './panel.js';
 import { startLive, assets } from './live.js';
 import { openChart } from './graph.js';
@@ -371,6 +372,9 @@ event.addEventListener('page-drawn', e => {
   const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
   const pageEl = e.detail.page?.shell?.querySelector('.page');
   pageEl?.classList.toggle('meeting-note', isMeetingNote);
+  const isWelcome = isWelcomePage(root);
+  pageEl?.classList.toggle('welcome-page', isWelcome);
+  if (isWelcome && pageEl) layoutWelcomePage(pageEl);
   if (isMeetingNote && pageEl) {
     layoutMeetingNote(pageEl, {
       pageId: root.id,

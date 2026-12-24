@@ -1355,3 +1355,31 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 
 /* Meeting note: agenda duration badge */
 .meeting-duration { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .85); color: #5b3fb5; font-size: 12px; white-space: nowrap; vertical-align: middle; }
+
+/* Welcome to Potion: hero, tags, and the three cards built from the seeded blocks */
+.page.welcome-page .page-body { max-width: 900px; }
+.welcome-hero { border-radius: var(--radius-xl, 20px); background: var(--gradient-hero); padding: var(--space-8, 32px) var(--space-8, 32px) var(--space-6, 24px); margin-bottom: var(--space-6, 24px); }
+.welcome-hero-title { margin: 0 0 var(--space-2, 8px); font-size: 38px; letter-spacing: -.02em; color: var(--ink, #2d2a3e); }
+.welcome-hero-text { margin: 0 0 var(--space-4, 16px); color: var(--ink-muted, #6f6b86); font-size: var(--text-md, 16px); }
+.welcome-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.welcome-tag { padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--ink, #2d2a3e); background: rgba(255, 255, 255, .7); }
+.welcome-tag.tone-0 { background: var(--pal-lavender, #ebe6ff); }
+.welcome-tag.tone-1 { background: var(--pal-mint, #dcf7ec); }
+.welcome-tag.tone-2 { background: var(--pal-yellow, #fff3c4); }
+.welcome-tag.tone-3 { background: var(--pal-pink, #fde2ef); }
+.welcome-cards { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4, 16px); }
+.welcome-card { background: var(--surface-card, #fff); border-radius: var(--radius-lg, 16px); box-shadow: var(--shadow-soft); padding: var(--space-5, 20px); min-width: 0; }
+.welcome-card-head .block-inner { font-size: 20px; font-weight: 700; }
+.welcome-info, .welcome-shortcuts { grid-column: 1 / -1; }
+.welcome-info { background: var(--pal-lavender, #ebe6ff); }
+.welcome-steps .welcome-step-list { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3, 12px); margin-top: var(--space-3, 12px); }
+.welcome-step { display: flex; gap: 10px; align-items: flex-start; padding: var(--space-3, 12px); border-radius: var(--radius-md, 12px); }
+.welcome-step.tone-0 { background: var(--pal-lavender, #ebe6ff); }
+.welcome-step.tone-1 { background: var(--pal-pink, #fde2ef); }
+.welcome-step.tone-2 { background: var(--pal-turquoise, #d9f4f4); }
+.welcome-step.tone-3 { background: var(--pal-yellow, #fff3c4); }
+.welcome-step-num { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+@media (max-width: 600px) { .welcome-cards, .welcome-steps .welcome-step-list { grid-template-columns: 1fr; } .welcome-hero-title { font-size: 28px; } }
+@media (prefers-reduced-motion: reduce) { .welcome-card { transition: none; } }
+.welcome-steps { grid-column: 1 / -1; }
+@media (min-width: 900px) { .welcome-steps .welcome-step-list { grid-template-columns: repeat(4, 1fr); } }
