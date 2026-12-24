@@ -2444,7 +2444,8 @@ export class Page {
       { name: 'Duplicate', icon: '⧉', shortcut: 'Ctrl+D', click: () => this.multiply(this.rootSelected()) },
       { name: 'Convert', icon: '↻', alt: convert },
       { name: 'Color', icon: '🎨', alt: colors },
-      { name: 'Ask AI', icon: '✨', click: () => openAiPanel(rtText(b.properties?.title), result => this.insertTextLines(id, result)) },
+      // Tables keep their cells in rows, so an inserted text block would land inside the table.
+      ...(['table', 'table_row'].includes(b.type) ? [] : [{ name: 'Ask AI', icon: '✨', click: () => openAiPanel(rtText(b.properties?.title), result => this.insertTextLines(id, result)) }]),
       { name: 'Copy link', icon: '🔗', click: () => copyToClipboard(`#/${this.rootId}?block=${id}`) },
       { name: 'Move', icon: '↪', click: () => this.moveMenu(target) },
       { name: 'Add comment', icon: '💬', click: () => emit('comment-start', { blockId: id }) },
