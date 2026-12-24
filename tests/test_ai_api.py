@@ -159,5 +159,44 @@ class AICheckTest(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
 
 
+class AIStatusVerifyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.client = app_create().test_client()
+
+    def setUp(self):
+        self.client.delete("/api/ai/key", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+
+    def test_plain_status_makes_no_provider_call(self):
+        self.client.put("/api/ai/key", json={"key": FAKE_KEY}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        with mock.patch("urllib.request.urlopen") as fake:
+            r = self.client.get("/api/ai/status", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertNotIn("verified", r.get_json())
+        fake.assert_not_called()
+
+    def test_verify_reports_working_key(self):
+        self.client.put("/api/ai/key", json={"key": FAKE_KEY}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        with mock.patch("urllib.request.urlopen", return_value=_ok("OK")):
+            r = self.client.get("/api/ai/status?verify=1", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertIs(r.get_json()["verified"], True)
+
+    def test_verify_reports_rejected_key_without_leaking_it(self):
+        self.client.put("/api/ai/key", json={"key": FAKE_KEY}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        err = urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b"x"))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            r = self.client.get("/api/ai/status?verify=1", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        body = r.get_json()
+        self.assertIs(body["verified"], False)
+        self.assertIn("401", body["error"])
+        self.assertNotIn(FAKE_KEY, r.get_data(as_text=True))
+
+    def test_verify_never_runs_for_remote_callers(self):
+        self.client.put("/api/ai/key", json={"key": FAKE_KEY}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        with mock.patch("urllib.request.urlopen") as fake:
+            r = self.client.get("/api/ai/status?verify=1", environ_base={"REMOTE_ADDR": "10.0.0.5"})
+        self.assertIn(r.status_code, (403,))   # blocked before any key check can run
+        fake.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

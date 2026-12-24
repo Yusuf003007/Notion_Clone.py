@@ -1,6 +1,6 @@
 """AI endpoints. Mounted under /api/ai by app.api.app_create().
 
-- GET    /api/ai/status          connection state (never the key)
+- GET    /api/ai/status          connection state (never the key); ?verify=1 also tests the key (local only)
 - PUT    /api/ai/key             save API key   (this computer only)
 - DELETE /api/ai/key             remove API key (this computer only)
 - POST   /api/ai/check           check the connection with one tiny request (local only)
@@ -54,9 +54,19 @@ def _limit_body():
 
 @ai_api.get("/status")
 def status():
+    """Connection state. With ?verify=1 (local only) also sends one tiny request to check the key."""
     conn = db.connect()
     try:
-        return jsonify(ai.status(conn))
+        state = ai.status(conn)
+        wants_check = request.args.get("verify") == "1" and request.remote_addr in ("127.0.0.1", "::1")
+        if wants_check and state["connected"]:
+            try:
+                ai.check_key(conn)
+                state["verified"] = True
+            except ai.AIError as e:
+                state["verified"] = False
+                state["error"] = str(e)
+        return jsonify(state)
     finally:
         conn.close()
 

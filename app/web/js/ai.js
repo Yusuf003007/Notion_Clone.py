@@ -76,6 +76,8 @@ export function aiSettingsUi() {
     statusLine.textContent = state.connected
       ? `Connected · ${state.model} · ${SOURCE_LABEL[state.source] || state.source}`
       : 'AI is not connected. Paste an API key below to connect it.';
+    if (state.connected && state.verified === true) statusLine.textContent += ' · key works';
+    if (state.connected && state.verified === false) statusLine.textContent += ` · key rejected: ${state.error || 'unknown error'}`;
     statusLine.classList.toggle('ai-connected', !!state.connected);
     removeButton.disabled = state.source !== 'settings';
     keyInput.disabled = state.source === 'environment';
@@ -87,8 +89,11 @@ export function aiSettingsUi() {
   };
 
   const load = async () => {
-    try { paint(await request('/ai/status')); }
-    catch { statusLine.textContent = 'AI status could not be loaded.'; }
+    try {
+      const state = await request('/ai/status');
+      paint(state);
+      if (state.connected) paint(await request('/ai/status?verify=1'));   // one tiny test request
+    } catch { statusLine.textContent = 'AI status could not be loaded.'; }
   };
 
   saveButton.addEventListener('click', async () => {
@@ -104,6 +109,7 @@ export function aiSettingsUi() {
       } catch (e) {
         notify(`Key saved, but the test request failed: ${e.message || 'unknown error'}`, 'error');
       }
+      paint(await request('/ai/status?verify=1'));
     } catch (e) {
       notify(e.message || 'The key could not be saved.', 'error');
     } finally { saveButton.disabled = false; }
