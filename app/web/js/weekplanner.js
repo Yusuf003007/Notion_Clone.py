@@ -75,6 +75,10 @@ function openRow(k) {
 }
 
 function eventChip(k) {
+  if (k.habit) {
+    return h('button', { type: 'button', class: 'wp-event wp-habit', style: { background: k.color }, title: `${k.title} · habit done`, onclick: () => emit('go', 'habits') },
+      h('span', { class: 'wp-event-title', text: `✓ ${k.title}` }));
+  }
   return h('button', { type: 'button', class: 'wp-event', style: { background: colorFor(k.db) }, title: `${k.title} · ${k.db}`, onclick: () => openRow(k) },
     k.hour ? h('span', { class: 'wp-event-time', text: k.hour }) : null,
     h('span', { class: 'wp-event-title', text: k.title }));
@@ -242,10 +246,30 @@ function quickActions() {
 
 // ---------- data + page ----------
 
+// Completed habit days inside the range, shown as read-only entries on their days.
+// Only days that were actually checked off are listed; nothing is invented for missed days.
+function habitRecords(data, start, end) {
+  const out = [];
+  for (const habit of data.habits) {
+    if (habit.archived) continue;
+    for (const day of data.days[habit.id] || []) {
+      if (day >= start && day <= end) {
+        out.push({ id: habit.id, habit: true, title: habit.name, color: habit.color, date: day, end: null, hour: null, db: 'Habit Tracker' });
+      }
+    }
+  }
+  return out;
+}
+
 async function load() {
   const [start, end] = rangeFor(state.view, state.anchor);
   try {
-    state.records = (await request(`/calendar?begin=${start}&done=${end}`)).records;
+    const calendarRecords = (await request(`/calendar?begin=${start}&done=${end}`)).records;
+    let habitEntries = [];
+    try {
+      habitEntries = habitRecords(await request('/habits'), start, end);
+    } catch { /* habits unavailable: the planner still shows dated items */ }
+    state.records = [...calendarRecords, ...habitEntries];
     const today = dayKey();
     state.upcoming = (await request(`/calendar?begin=${today}&done=${addDays(today, 30)}`)).records;
     state.error = null;
