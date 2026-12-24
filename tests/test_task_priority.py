@@ -132,5 +132,17 @@ class PrioritySortTest(unittest.TestCase):
         self.assertEqual(self._order("descending"), [None, "high", "medium", "low"])
 
 
+class MultiSelectSortTest(unittest.TestCase):
+    def test_multi_select_sorts_by_earliest_option(self):
+        from app import queries
+        schema = {"tags": {"name": "Tags", "type": "multi_select", "options": [
+            {"id": "low"}, {"id": "medium"}, {"id": "high"}]}}
+        rows = [{"values": {"tags": ["high", "low"]}}, {"values": {"tags": ["medium"]}},
+                {"values": {"tags": ["high"]}}, {"values": {}}]
+        ordered = queries.sort_rows(rows, [{"property": "tags", "direction": "ascending"}], schema)
+        self.assertEqual([r["values"].get("tags") for r in ordered],
+                         [["high", "low"], ["medium"], ["high"], None])
+
+
 if __name__ == "__main__":
     unittest.main()
