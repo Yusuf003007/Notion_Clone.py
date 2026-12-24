@@ -3,6 +3,7 @@
 import { h, menu, notify } from './ui.js';
 import { request, emit } from './api.js';
 import { createMeetingNote } from './special.js';
+import { createPlannerTask } from './plannertask.js';
 import { dayKey, addDays, weekStart, lastDays, daysBetween, parseDay } from './habits_stats.js';
 
 const PALETTE = ['#D9CCFF', '#BDEFD9', '#FFE7A8', '#FAD0E3', '#C8E1FF', '#F9D7C4'];
@@ -79,6 +80,11 @@ function eventChip(k) {
     h('span', { class: 'wp-event-title', text: k.title }));
 }
 
+// The day new items go to: the selected day in day view, otherwise today.
+function focusDay() {
+  return state.view === 'day' ? state.anchor : dayKey();
+}
+
 function addEventAt(day) {
   createMeetingNote({ dateText: day });
 }
@@ -151,7 +157,8 @@ function hero() {
       h('h1', { text: 'Plan Your Week ✨' }),
       h('p', { text: 'Organize your schedule and achieve your goals.' }),
       h('div', { class: 'wp-hero-actions' },
-        h('button', { type: 'button', class: 'wp-btn primary', text: '+ Add Event', onclick: () => addEventAt(state.view === 'day' ? state.anchor : dayKey()) }),
+        h('button', { type: 'button', class: 'wp-btn primary', text: '+ Add Event', onclick: () => addEventAt(focusDay()) }),
+        h('button', { type: 'button', class: 'wp-btn', text: '+ Add Task', onclick: () => createPlannerTask(focusDay()) }),
         h('button', { type: 'button', class: 'wp-btn', text: 'Open Habit Tracker', onclick: () => emit('go', 'habits') }))));
 }
 
@@ -228,6 +235,7 @@ function quickActions() {
     h('div', { class: 'wp-card-title' }, h('span', { class: 'wp-card-icon', text: '⚡' }), h('h3', { text: 'Quick Actions' })),
     h('div', { class: 'wp-chips' },
       h('button', { type: 'button', class: 'wp-chip', text: '+ Add Event', onclick: () => addEventAt(dayKey()) }),
+      h('button', { type: 'button', class: 'wp-chip', text: '+ Add Task', onclick: () => createPlannerTask(dayKey()) }),
       h('button', { type: 'button', class: 'wp-chip', text: 'Habit Tracker', onclick: () => emit('go', 'habits') }),
       h('button', { type: 'button', class: 'wp-chip', text: 'Pomodoro', onclick: () => emit('go', 'pomodoro') })));
 }
