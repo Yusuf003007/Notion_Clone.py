@@ -38,6 +38,16 @@ export function layoutMeetingNote(page, { pageId, onAddDecision } = {}) {
   }
   if (!groups.length) return;
 
+  // Static welcome line above the cards. It has no controls, so it does not change any data.
+  const welcome = document.createElement('div');
+  welcome.className = 'meeting-welcome';
+  const welcomeTitle = document.createElement('strong');
+  welcomeTitle.textContent = 'Welcome to your meeting space!';
+  const welcomeText = document.createElement('span');
+  welcomeText.textContent = 'Agenda, notes, tasks and decisions for this meeting are in the cards below.';
+  welcome.append(welcomeTitle, welcomeText);
+  blocks.insertBefore(welcome, blocks.firstChild);
+
   const grid = document.createElement('div');
   grid.className = 'meeting-sections';
   const first = groups[0].heading;

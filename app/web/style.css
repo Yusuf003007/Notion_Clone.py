@@ -1346,3 +1346,9 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .meeting-progress-track { flex: 1; height: 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.08); overflow: hidden; }
 .meeting-progress-fill { height: 100%; width: 0; border-radius: inherit; background: var(--pal-mint-ink, #2f8f63); transition: width var(--dur-base, 200ms) var(--ease-out, ease); }
 @media (prefers-reduced-motion: reduce) { .meeting-progress-fill { transition: none; } }
+
+/* Meeting note: hero background and welcome line */
+.page.meeting-note { background: var(--gradient-hero) top / 100% 360px no-repeat; border-radius: var(--radius-lg, 16px); }
+.meeting-welcome { display: flex; flex-direction: column; gap: 4px; margin: var(--space-4, 16px) 0 var(--space-3, 12px); }
+.meeting-welcome strong { font-size: var(--text-xl, 20px); color: var(--ink, #2d2a3e); }
+.meeting-welcome span { color: var(--ink-muted, #6f6b86); font-size: var(--text-sm, 14px); }
