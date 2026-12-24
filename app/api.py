@@ -17,6 +17,7 @@ from flask import (Blueprint, Flask, Response, abort, current_app, g, jsonify, r
 from .ai_api import ai_api
 from .analytics_api import stats_api
 from .habits_api import habits_api
+from .study_api import study_api
 from . import __version__, notifications as notification, realtime as live, db, formula, desktop, preview, ops, automation, templates as template, queries as query, history as version
 
 mimetypes.add_type("application/javascript", ".js")
@@ -1530,6 +1531,7 @@ def app_create() -> Flask:
     app_bp.register_blueprint(ai_api)
     app_bp.register_blueprint(stats_api)
     app_bp.register_blueprint(habits_api)
+    app_bp.register_blueprint(study_api)
 
     desktop.daily_rate()
 

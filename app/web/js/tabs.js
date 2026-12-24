@@ -6,7 +6,7 @@ import { h } from './ui.js';
 import { ICON } from './icons.js';
 
 const KEY = 'tabs';
-export const SPECIAL_ROUTES = { 'main-page': ['parentPageId', 'Home'], calendar: ['calendar', 'Calendar'], pomodoro: ['todo', 'Pomodoro'], habits: ['graph', 'Habit Tracker'] };
+export const SPECIAL_ROUTES = { 'main-page': ['parentPageId', 'Home'], calendar: ['calendar', 'Calendar'], pomodoro: ['todo', 'Pomodoro'], habits: ['graph', 'Habit Tracker'], studyai: ['ai', 'AI Study Assistant'] };
 
 let list = [];          // [{ route }]  route: 'main-page' | 'calendar' | '<page-id>' | '<id>?block=<id>'
 let active = 0;
