@@ -79,7 +79,10 @@ def _conversation_row(conn: sqlite3.Connection, conversation_id: str):
 
 
 def _conversation_dict(row) -> dict:
-    return {"id": row["id"], "title": row["title"], "created_at": row["created_at"], "updated_at": row["updated_at"]}
+    data = {"id": row["id"], "title": row["title"], "created_at": row["created_at"], "updated_at": row["updated_at"]}
+    if "question_count" in row.keys():
+        data["question_count"] = row["question_count"]
+    return data
 
 
 def _message_dict(row) -> dict:
@@ -114,7 +117,9 @@ def list_conversations():
     conn = _connection()
     try:
         rows = conn.execute(
-            "SELECT id, title, created_at, updated_at FROM ai_conversations ORDER BY updated_at DESC LIMIT 100"
+            "SELECT c.id, c.title, c.created_at, c.updated_at, "
+            "(SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id = c.id AND m.role = 'user') AS question_count "
+            "FROM ai_conversations c ORDER BY c.updated_at DESC LIMIT 100"
         ).fetchall()
         return jsonify({"conversations": [_conversation_dict(r) for r in rows]})
     finally:

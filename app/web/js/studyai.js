@@ -1,5 +1,6 @@
 // AI Study Assistant page: a real chat with the configured AI provider, with saved chat history.
 // Nothing is answered locally. Without a configured key the page only explains how to connect AI.
+// Features that are not built yet are shown as disabled "Next stage" controls, never as working buttons.
 import { request } from './api.js';
 import { h, notify } from './ui.js';
 import { parseBlocks, parseInline } from './studymd.js';
@@ -10,6 +11,7 @@ const STARTERS = [
   'Explain image processing.',
   'Create a study plan for my exams.',
 ];
+const NEXT = 'Coming in the next stage';
 
 const ROBOT = `<svg viewBox="0 0 120 120" aria-hidden="true">
   <line x1="60" y1="14" x2="60" y2="27" stroke="#A78BFA" stroke-width="4" stroke-linecap="round"/>
@@ -26,7 +28,7 @@ const ROBOT = `<svg viewBox="0 0 120 120" aria-hidden="true">
 
 const state = {
   status: null,          // { connected } from /api/ai/status; null until loaded
-  conversations: [],     // newest first
+  conversations: [],     // newest first, with question_count
   current: null,         // open conversation id
   messages: [],
   draft: '',
@@ -118,7 +120,7 @@ async function send(text) {
     state.status = { ...(state.status || {}), connected: true };
     await refreshList();
   } catch (e) {
-    // The question is kept in the box so nothing typed is lost.
+    // The question goes back into the box so nothing typed is lost.
     state.messages = state.messages.filter(m => m !== pending);
     state.draft = message;
     if (createdHere) {
@@ -135,6 +137,17 @@ async function send(text) {
   }
 }
 
+// Puts text in the question box (used by "Explain Concept") so the user can finish it before sending.
+function prefill(text) {
+  state.draft = text;
+  paint();
+  const input = root.querySelector('.sa-input');
+  if (input) {
+    input.focus();
+    input.setSelectionRange(text.length, text.length);
+  }
+}
+
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -146,10 +159,12 @@ async function copyText(text) {
 
 function paint() {
   if (!root) return;
-  root.replaceChildren(hero(), body());
+  root.replaceChildren(hero(), topRow(), bottomRow());
   const box = root.querySelector('.sa-messages');
   if (box) box.scrollTop = box.scrollHeight;
 }
+
+// ---- layout -------------------------------------------------------------------------------
 
 function hero() {
   return h('section', { class: 'sa-hero' },
@@ -157,52 +172,82 @@ function hero() {
     h('div', { class: 'sa-hero-text' },
       h('span', { class: 'sa-badge', text: 'AI Study Assistant' }),
       h('h1', { text: 'Your Personal Study Copilot ✨' }),
-      h('p', { class: 'sa-sub', text: 'Summarize, learn, and plan smarter with AI.' })));
+      h('p', { class: 'sa-sub', text: 'Summarize, learn, and plan smarter with AI.' }),
+      h('div', { class: 'sa-pills' },
+        pill('Summarize Notes', 'Summarizer', null),
+        pill('Create Quizzes', 'Quiz generator', null),
+        pill('Explain Concepts', null, () => prefill('Explain ')),
+        pill('Plan Your Study', 'Study planner', null))));
 }
 
-function body() {
-  return h('div', { class: 'sa-body' }, historyCard(), mainCard());
+// A hero button works only when it has an action; otherwise it is disabled and says it is coming.
+function pill(label, nextName, action) {
+  return action
+    ? h('button', { class: 'sa-pill', text: label, onclick: action })
+    : h('button', { class: 'sa-pill', disabled: true, title: `${nextName}: ${NEXT}`, text: label });
 }
 
-function historyCard() {
-  const items = state.conversations.map(chat => h('div', {
-    class: 'sa-chat-item' + (chat.id === state.current ? ' active' : ''),
-  },
-    h('button', { class: 'sa-chat-open', text: chat.title || 'New chat', onclick: () => openChat(chat.id).catch(fail) }),
-    h('button', { class: 'sa-chat-del', title: 'Delete chat', text: '×', onclick: () => removeChat(chat.id) })));
-  return h('aside', { class: 'sa-card sa-history' },
-    h('div', { class: 'sa-history-head' },
-      h('strong', { text: 'Chats' }),
-      h('button', { class: 'sa-small-button', text: '+ New chat', onclick: () => newChat().catch(fail) })),
-    items.length
-      ? h('div', { class: 'sa-chat-list' }, ...items)
-      : h('p', { class: 'sa-muted', text: 'No chats yet. Ask a question to start one.' }));
+function topRow() {
+  return h('div', { class: 'sa-top' }, chatColumn(), sideColumn());
 }
 
-function mainCard() {
-  if (state.loading) return h('section', { class: 'sa-card sa-main' }, h('p', { class: 'sa-muted', text: 'Loading…' }));
+function bottomRow() {
+  return h('div', { class: 'sa-bottom' }, statsRow(), quoteCard());
+}
+
+function chatColumn() {
+  return h('div', { class: 'sa-column' }, tabs(), chatCard());
+}
+
+function sideColumn() {
+  return h('div', { class: 'sa-column' }, quickActions(), studyPlanCard(), recentChats());
+}
+
+function tabs() {
+  const soon = label => h('button', { class: 'sa-tab', disabled: true, title: NEXT },
+    h('span', { text: label }), h('small', { text: 'Soon' }));
+  return h('div', { class: 'sa-tabs' },
+    h('button', { class: 'sa-tab active', text: 'Chat' }),
+    soon('Summarizer'),
+    soon('Quiz Generator'),
+    soon('Study Planner'));
+}
+
+// ---- chat ---------------------------------------------------------------------------------
+
+function chatCard() {
+  if (state.loading) return h('section', { class: 'sa-card sa-chat' }, h('p', { class: 'sa-muted', text: 'Loading…' }));
   if (state.status && state.status.connected === false) return setupCard();
-  return h('section', { class: 'sa-card sa-main' }, messagesArea(), composer());
+  return h('section', { class: 'sa-card sa-chat' }, messagesArea(), composer());
 }
 
 function setupCard() {
-  return h('section', { class: 'sa-card sa-setup' },
+  return h('section', { class: 'sa-card sa-chat sa-setup' },
     h('h2', { text: 'Connect AI to start' }),
     h('p', { class: 'sa-muted', text: 'The study assistant answers with a real AI provider. Add your API key in the AI section of Settings. It is saved on this computer only.' }),
     h('p', { class: 'sa-muted', text: 'Until a key is connected, no answers are shown.' }));
 }
 
 function messagesArea() {
-  const children = state.messages.length ? state.messages.map(messageView) : [welcome()];
+  const children = [greeting()];
+  if (state.messages.length === 0) children.push(starters());
+  state.messages.forEach(message => children.push(messageView(message)));
   if (state.sending) children.push(typingView());
   return h('div', { class: 'sa-messages' }, ...children);
 }
 
-function welcome() {
-  return h('div', { class: 'sa-welcome' },
-    h('p', { text: 'Ask anything about your studies: explain a concept, plan your exams, or work through a topic step by step.' }),
-    h('div', { class: 'sa-chips' },
-      ...STARTERS.map(text => h('button', { class: 'sa-chip', text, onclick: () => send(text) }))));
+// Static greeting from the interface, not an AI answer.
+function greeting() {
+  return h('div', { class: 'sa-msg assistant' },
+    h('span', { class: 'sa-avatar', text: '🤖' }),
+    h('div', { class: 'sa-bubble' },
+      h('p', { text: "Hello! I'm your Potion AI Study Assistant 💜" }),
+      h('p', { text: 'Ask me anything about your studies: explain a concept, plan your exams, or work through a topic step by step.' })));
+}
+
+function starters() {
+  return h('div', { class: 'sa-chips' },
+    ...STARTERS.map(text => h('button', { class: 'sa-chip', text, onclick: () => send(text) })));
 }
 
 function messageView(message) {
@@ -235,6 +280,70 @@ function composer() {
   button.disabled = state.sending;
   return h('div', { class: 'sa-composer' }, input, button);
 }
+
+// ---- side column --------------------------------------------------------------------------
+
+function quickActions() {
+  const card = (label, icon, tone, action) => action
+    ? h('button', { class: 'sa-quick ' + tone, onclick: action },
+      h('span', { class: 'sa-quick-icon', text: icon }), h('span', { text: label }))
+    : h('button', { class: 'sa-quick ' + tone, disabled: true, title: NEXT },
+      h('span', { class: 'sa-quick-icon', text: icon }), h('span', { text: label }), h('small', { text: 'Soon' }));
+  return h('section', { class: 'sa-card' },
+    h('h3', { class: 'sa-card-title', text: 'Quick Actions' }),
+    h('div', { class: 'sa-quick-grid' },
+      card('Summarize Notes', '📝', 'lavender', null),
+      card('Create Quiz', '🧩', 'mint', null),
+      card('Explain Concept', '💡', 'yellow', () => prefill('Explain ')),
+      card('Plan Study', '🗓️', 'pink', null)));
+}
+
+function studyPlanCard() {
+  return h('section', { class: 'sa-card sa-plan' },
+    h('h3', { class: 'sa-card-title', text: 'Study Plan Suggestion' }),
+    h('p', { class: 'sa-muted', text: 'No plan yet. A study plan built from your courses and exam dates will appear here.' }),
+    h('p', { class: 'sa-muted sa-small', text: NEXT + '.' }));
+}
+
+function recentChats() {
+  const items = state.conversations.slice(0, 8).map(chat => h('div', {
+    class: 'sa-chat-item' + (chat.id === state.current ? ' active' : ''),
+  },
+    h('button', { class: 'sa-chat-open', text: chat.title || 'New chat', onclick: () => openChat(chat.id).catch(fail) }),
+    h('button', { class: 'sa-chat-del', title: 'Delete chat', text: '×', onclick: () => removeChat(chat.id) })));
+  return h('section', { class: 'sa-card' },
+    h('div', { class: 'sa-card-head' },
+      h('h3', { class: 'sa-card-title', text: 'Chats' }),
+      h('button', { class: 'sa-small-button', text: '+ New chat', onclick: () => newChat().catch(fail) })),
+    items.length
+      ? h('div', { class: 'sa-chat-list' }, ...items)
+      : h('p', { class: 'sa-muted', text: 'No chats yet. Your conversations are saved here.' }));
+}
+
+// ---- bottom row ---------------------------------------------------------------------------
+
+function statsRow() {
+  const questions = state.conversations.reduce((sum, chat) => sum + (chat.question_count || 0), 0);
+  const stat = (icon, value, label, tone) => h('div', { class: 'sa-stat ' + tone },
+    h('span', { class: 'sa-stat-icon', text: icon }),
+    h('strong', { text: value }),
+    h('span', { text: label }));
+  return h('section', { class: 'sa-card sa-stats' },
+    h('h3', { class: 'sa-card-title', text: 'Your Learning Stats' }),
+    h('div', { class: 'sa-stat-grid' },
+      stat('💬', String(state.conversations.length), 'Chats', 'lavender'),
+      stat('❓', String(questions), 'Questions asked', 'mint'),
+      stat('📝', '—', 'Notes summarized (next stage)', 'yellow'),
+      stat('🧩', '—', 'Quizzes completed (next stage)', 'pink')));
+}
+
+function quoteCard() {
+  return h('section', { class: 'sa-card sa-quote' },
+    h('p', { class: 'sa-quote-mark', text: '“' }),
+    h('p', { text: 'Knowledge is the key to a brighter future. 💜' }));
+}
+
+// ---- markdown -----------------------------------------------------------------------------
 
 function markdown(content) {
   return h('div', { class: 'sa-md' }, ...parseBlocks(content).map(renderBlock));

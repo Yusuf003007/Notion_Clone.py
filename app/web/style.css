@@ -1865,7 +1865,8 @@ html.dark .sa-root {
 }
 .sa-root h1 { margin: 8px 0 4px; font-size: 28px; line-height: 1.2; }
 .sa-root .sa-sub { margin: 0; color: var(--sa-muted); }
-.sa-root .sa-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.sa-root .sa-top, .sa-root .sa-bottom { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; margin-top: 16px; align-items: start; }
+.sa-root .sa-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .sa-root .sa-card { background: var(--sa-lav); border-radius: 22px; padding: 16px; }
 .sa-root .sa-muted { color: var(--sa-muted); }
 .sa-root .sa-history-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
@@ -1881,7 +1882,7 @@ html.dark .sa-root {
   padding: 10px 12px; cursor: pointer; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .sa-root .sa-chat-del { border: 0; background: none; color: var(--sa-muted); cursor: pointer; font-size: 18px; padding: 0 10px; }
-.sa-root .sa-main { display: flex; flex-direction: column; min-height: 520px; }
+.sa-root .sa-chat { display: flex; flex-direction: column; min-height: 480px; }
 .sa-root .sa-setup h2 { margin-top: 0; }
 .sa-root .sa-messages { flex: 1; overflow-y: auto; max-height: 60vh; display: flex; flex-direction: column; gap: 12px; padding: 4px; }
 .sa-root .sa-welcome { padding: 20px; border-radius: 18px; background: var(--sa-card); }
@@ -1928,7 +1929,54 @@ html.dark .sa-root {
   .sa-root { padding: 12px; }
   .sa-root .sa-hero { flex-direction: column; text-align: center; padding: 18px; }
   .sa-root .sa-robot { width: 84px; height: 84px; }
-  .sa-root .sa-body { grid-template-columns: 1fr; }
+  .sa-root .sa-top, .sa-root .sa-bottom { grid-template-columns: 1fr; }
   .sa-root .sa-bubble { max-width: 90%; }
-  .sa-root .sa-main { min-height: 0; }
+  .sa-root .sa-chat { min-height: 0; }
 }
+
+/* redesign: tabs, hero pills, quick actions, plan card, stats, quote */
+.sa-root .sa-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.sa-root .sa-pill {
+  border: 0; border-radius: 999px; padding: 9px 16px; cursor: pointer; font: inherit; font-size: 14px;
+  background: var(--sa-card); color: var(--sa-ink); box-shadow: 0 1px 2px rgba(43, 35, 80, 0.08);
+}
+.sa-root .sa-pill:hover:not(:disabled) { outline: 2px solid var(--sa-purple); }
+.sa-root .sa-pill:disabled, .sa-root .sa-tab:disabled, .sa-root .sa-quick:disabled { opacity: 0.6; cursor: default; }
+.sa-root .sa-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.sa-root .sa-tab {
+  border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
+  background: var(--sa-card); color: var(--sa-ink); display: inline-flex; gap: 6px; align-items: center;
+}
+.sa-root .sa-tab.active { background: var(--sa-purple); color: #fff; }
+.sa-root .sa-tab small, .sa-root .sa-quick small { font-size: 11px; opacity: 0.8; }
+.sa-root .sa-card-title { margin: 0 0 12px; font-size: 16px; }
+.sa-root .sa-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.sa-root .sa-card-head .sa-card-title { margin: 0; }
+.sa-root .sa-quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sa-root .sa-quick {
+  border: 0; border-radius: 18px; padding: 14px; text-align: left; font: inherit; font-size: 14px;
+  color: var(--sa-ink); cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-height: 92px;
+}
+.sa-root .sa-quick-icon { font-size: 22px; }
+.sa-root .sa-quick.lavender { background: var(--sa-main); }
+.sa-root .sa-quick.mint { background: var(--sa-mint); }
+.sa-root .sa-quick.yellow { background: var(--sa-yellow); }
+.sa-root .sa-quick.pink { background: var(--sa-pink); }
+.sa-root .sa-plan .sa-small { font-size: 12px; margin-top: 8px; }
+.sa-root .sa-stats { grid-column: 1; }
+.sa-root .sa-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.sa-root .sa-stat { border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
+.sa-root .sa-stat strong { font-size: 24px; }
+.sa-root .sa-stat span:last-child { font-size: 12px; color: var(--sa-muted); }
+.sa-root .sa-stat.lavender { background: var(--sa-main); }
+.sa-root .sa-stat.mint { background: var(--sa-mint); }
+.sa-root .sa-stat.yellow { background: var(--sa-yellow); }
+.sa-root .sa-stat.pink { background: var(--sa-pink); }
+.sa-root .sa-quote { display: flex; flex-direction: column; justify-content: center; background: var(--sa-blue); }
+.sa-root .sa-quote p { margin: 0; font-size: 15px; }
+.sa-root .sa-quote-mark { font-size: 40px; line-height: 1; color: var(--sa-purple); }
+.sa-root .sa-chat .sa-messages { max-height: 52vh; }
+@media (max-width: 1000px) {
+  .sa-root .sa-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
