@@ -1094,3 +1094,86 @@ math .tex-table.aligned mtd { padding: 0.15em 0; }
 .bookmark-cover { flex: none; width: 33%; max-width: 240px; min-height: 104px; position: relative; overflow: hidden; }
 .bookmark-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .bookmark.loading .bookmark-title::after { content: ' · loading preview…'; color: var(--muted); font-weight: 400; font-size: 12px; }
+
+/* sidebar polish: design tokens from css/theme.css */
+#sidebar {
+  background: var(--surface-sidebar);
+  color: var(--ink);
+  border-right: 1px solid var(--line);
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+html.dark #sidebar { color: var(--ink); }
+#sidebar .sidebar-scroll { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+
+/* search pill */
+#sidebar .sidebar-search {
+  height: 34px; margin: 0 var(--space-3) var(--space-3); border-radius: var(--radius-md);
+  background: var(--surface-card); box-shadow: var(--shadow-soft);
+  transition: box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+#sidebar .sidebar-search:hover { box-shadow: var(--shadow-lift); transform: translateY(-1px); }
+#sidebar .sidebar-search:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* top quick links (Home, Meeting notes, Calendar) */
+#sidebar .sidebar-buttons { gap: var(--space-1); padding: 0 var(--space-2) var(--space-2); }
+#sidebar .sidebar-button {
+  height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-sm); color: var(--ink-muted);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+#sidebar .sidebar-button:hover { background: var(--surface-hover); color: var(--ink); }
+#sidebar .sidebar-button.active,
+#sidebar .sidebar-button.tagged.active {
+  background: var(--surface-active); color: var(--pal-lavender-ink);
+}
+html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
+#sidebar .sidebar-button:focus-visible,
+#sidebar .sidebar-item:focus-visible,
+#sidebar .tree-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* rows: page tree, favorites, shared, templates, bottom items */
+#sidebar .sidebar-item,
+#sidebar .tree-row {
+  min-height: 30px; margin: 1px var(--space-2); border-radius: var(--radius-sm);
+  transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+#sidebar .sidebar-item:hover,
+#sidebar .tree-row:hover { background: var(--surface-hover); }
+#sidebar .tree-row.active { background: var(--surface-active); color: var(--ink); font-weight: 600; }
+#sidebar .tree-row.active::before {
+  content: ''; position: absolute; left: -6px; top: 6px; bottom: 6px; width: 3px;
+  border-radius: 3px; background: var(--accent);
+}
+#sidebar .sidebar-item.muted-item { color: var(--ink-muted); }
+#sidebar .sidebar-icon { color: var(--ink-muted); }
+#sidebar .tree-row[data-drop="inner"] { background: var(--surface-active); box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+/* section headers: quieter labels with a soft hover */
+#sidebar .section { margin-top: var(--space-4); }
+#sidebar .section-title {
+  min-height: 26px; margin: 0 var(--space-2); padding: 0 var(--space-2) 0 var(--space-3);
+  font-size: var(--text-xs); letter-spacing: .02em; color: var(--ink-muted); border-radius: var(--radius-sm);
+}
+#sidebar .section-title:hover { background: var(--surface-hover); color: var(--ink); }
+
+/* bottom area: customize, workspace, help, tools */
+#sidebar .sidebar-bottom { border-top: 1px solid var(--line); padding-top: var(--space-2); }
+#sidebar .sidebar-footer { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2); }
+#sidebar .bottom-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); }
+#sidebar .bottom-field:hover { background: var(--surface-hover); }
+#sidebar .sidebar-footer .top-icon { width: 30px; height: 30px; border-radius: var(--radius-sm); display: inline-grid; place-items: center; transition: background-color var(--dur-fast) var(--ease-out); }
+#sidebar .sidebar-footer .top-icon:hover { background: var(--surface-hover); }
+
+/* invite card: pastel gradient from the token set */
+#sidebar .invite-card {
+  margin: var(--space-2); border-radius: var(--radius-md); background: var(--gradient-hero);
+  box-shadow: var(--shadow-soft); transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+#sidebar .invite-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+
+/* resize handle: accent on hover */
+.sidebar-size { transition: background-color var(--dur-fast) var(--ease-out); }
+.sidebar-size:hover { background: var(--accent-soft); }
+
+@media (prefers-reduced-motion: reduce) {
+  #sidebar, #sidebar * { transition: none !important; }
+}
