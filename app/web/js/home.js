@@ -6,6 +6,7 @@ import { appState, request, tx, op, emit } from './api.js';
 import { h, timeDiff, notify } from './ui.js';
 import { createPage, openSearch } from './sidebar.js';
 import { createMeetingNote } from './special.js';
+import { workspaceStatsSection } from './analytics.js';
 
 const DAY_MS = 86400000;
 
@@ -189,6 +190,7 @@ export async function drawHomePage(holder) {
       section('Pending tasks', 'todo', taskList(main.task_list)),
       section('Recent activity', 'history', data.history === null ? empty('Activity could not be loaded.') : activityList(history))),
     section('Activity overview', 'graph', data.history === null ? empty('Activity could not be loaded.') : statCards(history)),
+    section('Workspace statistics', 'graph', await workspaceStatsSection()),
     quickActions(),
     section('Meeting notes', 'mikrofon', meetingCard()));
 }
