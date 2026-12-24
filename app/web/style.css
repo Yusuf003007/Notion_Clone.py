@@ -1259,3 +1259,38 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 @media (prefers-reduced-motion: reduce) {
   .home-page *, .home-page *::before { transition: none !important; }
 }
+
+/* meeting note pages (class set in app.js on page-drawn) */
+.page.meeting-note .page-body { max-width: 760px; }
+.page.meeting-note .page-icon {
+  width: 84px; height: 84px; margin-top: 56px; margin-left: 0; padding: 0;
+  display: grid; place-items: center; font-size: 44px; border-radius: var(--radius-lg);
+  background: var(--pal-lavender); box-shadow: var(--shadow-soft);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.page.meeting-note .page-icon:hover { background: var(--pal-lavender); transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+.page.meeting-note .page-title { font-size: 36px; letter-spacing: -.02em; color: var(--ink); margin-top: var(--space-4); }
+.page.meeting-note .row-properties {
+  display: flex; flex-direction: column; gap: 2px; margin: var(--space-4) 0 var(--space-6);
+  padding: var(--space-2); border-radius: var(--radius-lg); background: var(--surface-card); box-shadow: var(--shadow-soft);
+}
+.page.meeting-note .row-property {
+  display: flex; align-items: center; gap: var(--space-3); min-height: 34px; padding: 0 var(--space-3);
+  border-radius: var(--radius-sm); transition: background-color var(--dur-fast) var(--ease-out);
+}
+.page.meeting-note .row-property:hover { background: var(--surface-hover); }
+.page.meeting-note .callout {
+  background: var(--pal-lavender); color: var(--pal-lavender-ink);
+  border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); box-shadow: none;
+}
+.page.meeting-note .callout-icon { width: 36px; height: 36px; font-size: 20px; border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-soft); }
+.page.meeting-note h2 { font-size: 22px; font-weight: 650; color: var(--ink); margin: var(--space-10) 0 var(--space-3); letter-spacing: -.01em; }
+.page.meeting-note h3 { font-size: 16px; font-weight: 600; color: var(--ink-muted); margin: var(--space-6) 0 var(--space-2); }
+.page.meeting-note .page-end { min-height: 120px; }
+@media (max-width: 600px) {
+  .page.meeting-note .page-icon { width: 64px; height: 64px; font-size: 34px; margin-top: 40px; }
+  .page.meeting-note .page-title { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page.meeting-note .page-icon { transition: none; }
+}

@@ -362,6 +362,13 @@ event.addEventListener('import-content', e => importContent(e.detail));
 event.addEventListener('sidebar-change', () => sidebarChange());
 event.addEventListener('focus-mode', () => focusMode());
 event.addEventListener('page-drawn', e => { if (e.detail.page === main && !specialRoute) topBar(); });
+// Meeting notes get a marker class so their layout can be styled in style.css.
+// A meeting note is a page with the microphone icon that lives in a database.
+event.addEventListener('page-drawn', e => {
+  const root = e.detail.page?.root;
+  const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
+  e.detail.page?.shell?.querySelector('.page')?.classList.toggle('meeting-note', isMeetingNote);
+});
 
 async function refreshAll() {
   await Promise.all([edge.upload(), loadPageNames()]);
