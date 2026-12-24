@@ -8,10 +8,10 @@ export const PROP_TYPES = [
   ['text', 'Text', '≡'], ['number', 'Number', '#'], ['select', 'Select', '◉'], ['multi_select', 'Multi-select', '☰'],
   ['status', 'Status', '◐'], ['date', 'Date', '📅'], ['person', 'Person', '👤'], ['file', 'File', '📎'],
   ['checkbox', 'Checkbox', '☑'], ['url', 'URL', '🔗'], ['email', 'Email', '@'], ['phone', 'Phone', '☎'],
-  ['formula', 'Formula', 'Σ'], ['relation', 'Relation', '↗'], ['rollup', 'Toplama', '∑'],
+  ['formula', 'Formula', 'Σ'], ['relation', 'Relation', '↗'], ['rollup', 'Rollup', '∑'],
   ['created_time', 'Creation time', '🕘'], ['created_by', 'Created by', '👤'],
   ['last_edited_time', 'Last edited', '🕘'], ['last_edited_by', 'Last edited by', '👤'], ['last_visited_time', 'Last visited', '👁'],
-  ['unique_id', 'Unique ID', '№'], ['place', 'Place', '📍'], ['button', 'Buton', '⏺'], ['verification', 'Verification', '✔'],
+  ['unique_id', 'Unique ID', '№'], ['place', 'Place', '📍'], ['button', 'Button', '⏺'], ['verification', 'Verification', '✔'],
 ];
 const TYPE = Object.fromEntries(PROP_TYPES.map(([t, label, icon]) => [t, { name: label, icon }]));
 TYPE.title = { name: 'Title', icon: 'Aa' };
@@ -739,7 +739,7 @@ async function editRollup(ctx, short, target) {
   const columnList = await request('/collections');
   const selectRelation = h('select', { class: 'input' }, ...relations.map(([k, x]) => h('option', { value: k, text: x.name, selected: k === definition.relation })));
   const selectTarget = h('select', { class: 'input' });
-  const selectFunction = h('select', { class: 'input' }, ...[['count', 'Count'], ['sum', 'Sum'], ['avg', 'Average'], ['min', 'Minimum'], ['max', 'Maximum'], ['show', 'Show values']]
+  const selectFunction = h('select', { class: 'input' }, ...[['count', 'Count'], ['sum', 'Sum'], ['avg', 'Average'], ['min', 'Minimum'], ['max', 'Maximum'], ['show', 'Show values'], ['percent_done', '% done (checked)']]
     .map(([k, label]) => h('option', { value: k, text: label, selected: k === definition.function })));
   const fillTarget = () => {
     const rel = ctx.sema[selectRelation.value];
