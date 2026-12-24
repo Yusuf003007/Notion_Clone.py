@@ -176,7 +176,7 @@ def _option_ranks(table_schema: dict | None, property) -> dict | None:
     """For select/status properties: option id -> position in the schema's option list.
     Sorting by these ranks follows the declared order (e.g. Low, Medium, High), not the ids."""
     definition = (table_schema or {}).get(property)
-    if not isinstance(definition, dict) or definition.get("type") not in ("select", "status"):
+    if not isinstance(definition, dict) or definition.get("type") not in ("select", "status", "multi_select"):
         return None
     options = definition.get("options")
     if not isinstance(options, list) or not options:
@@ -201,9 +201,15 @@ def sort_rows(rows: list[dict], sort: list[dict] | None, table_schema: dict | No
 
 
 def _rank_key(raw_value, ranks: dict):
-    """Empty last; known options by declared position; anything else after them, by text."""
+    """Empty last; known options by declared position; anything else after them, by text.
+    Multi-select values (lists) sort by their earliest option position."""
     if _is_empty(raw_value):
         return (1, 0.0, "")
+    if isinstance(raw_value, list):
+        found = [ranks[str(v)] for v in raw_value if str(v) in ranks]
+        if found:
+            return (0, float(min(found)), "")
+        return (0, float(len(ranks)), ", ".join(str(v) for v in raw_value).lower())
     text = str(raw_value)
     if text in ranks:
         return (0, float(ranks[text]), "")
