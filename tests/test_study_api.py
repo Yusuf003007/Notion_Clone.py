@@ -63,6 +63,14 @@ def test_question_and_reply_are_stored_and_first_question_titles_chat(client, pr
     assert detail["title"] == "Explain Python OOP."
 
 
+def test_list_counts_questions_per_chat(client, provider):
+    chat = new_chat(client)
+    send(client, chat["id"], "one")
+    send(client, chat["id"], "two")
+    listed = client.get(BASE).get_json()["conversations"]
+    assert listed[0]["question_count"] == 2
+
+
 def test_earlier_turns_are_sent_back_to_the_provider(client, provider):
     chat = new_chat(client)
     send(client, chat["id"], "first")
