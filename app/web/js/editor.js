@@ -5,6 +5,7 @@ import { rtHtml, domRt, rtText, rtLength, rtSlice, rtMerge, rtFormat, selectionR
 import { h, menu, popover, modal, notify, ask, confirmBtn, pickEmoji, COLORS, timeDiff, copyToClipboard, dateKey, containsText } from './ui.js';
 import { dataDb, rowProperties, dbCreateOps } from './database.js';
 import { htmlBlocks, preferHtml } from './paste.js';
+import { openAiPanel } from './ai.js';
 
 export const TEXT_TYPES = new Set(['text', 'heading1', 'heading2', 'heading3', 'heading4', 'bulleted_list',
   'numbered_list', 'todo', 'toggle', 'quote', 'callout']);
@@ -2443,6 +2444,7 @@ export class Page {
       { name: 'Duplicate', icon: '⧉', shortcut: 'Ctrl+D', click: () => this.multiply(this.rootSelected()) },
       { name: 'Convert', icon: '↻', alt: convert },
       { name: 'Color', icon: '🎨', alt: colors },
+      { name: 'Ask AI', icon: '✨', click: () => openAiPanel(rtText(b.properties?.title)) },
       { name: 'Copy link', icon: '🔗', click: () => copyToClipboard(`#/${this.rootId}?block=${id}`) },
       { name: 'Move', icon: '↪', click: () => this.moveMenu(target) },
       { name: 'Add comment', icon: '💬', click: () => emit('comment-start', { blockId: id }) },

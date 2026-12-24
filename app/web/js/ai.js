@@ -3,15 +3,16 @@
 // and offers a small text tool that runs the AI features on pasted text.
 // The key is never read back from the server: the status endpoint only says whether one exists.
 import { request } from './api.js';
-import { h, notify } from './ui.js';
+import { h, notify, modal } from './ui.js';
 
 const SOURCE_LABEL = { environment: 'environment variable', settings: 'saved in Settings' };
 const FEATURE_LABEL = { summarize: 'Summarize', tasks: 'Extract tasks', rewrite: 'Rewrite', grammar: 'Fix grammar' };
 
 // Text tool: paste text, run one feature, read the result. Only shown while AI is connected.
-function aiTextTool() {
+function aiTextTool(initialText = '') {
   const holder = h('div', { class: 'ai-tool', style: { display: 'none' } });
   const input = h('textarea', { class: 'input', rows: 5, placeholder: 'Paste text here…', spellcheck: false });
+  input.value = initialText;
   const resultBox = h('pre', { class: 'ai-result', style: { whiteSpace: 'pre-wrap' } });
   const copyButton = h('button', { class: 'button small', text: 'Copy result', disabled: true });
   const buttons = Object.entries(FEATURE_LABEL).map(([feature, label]) => h('button', {
@@ -49,6 +50,13 @@ function aiTextTool() {
   return { holder, show: on => { holder.style.display = on ? '' : 'none'; } };
 }
 
+// Opens the text tool in a dialog with the given text already filled in (used by the block menu).
+export function openAiPanel(text) {
+  const tool = aiTextTool(text);
+  tool.show(true);
+  modal(h('div', { class: 'ai-panel' }, h('h3', { text: 'AI' }), tool.holder), { width: 560 });
+}
+
 export function aiSettingsUi() {
   const holder = h('div', { class: 'ai-settings' });
   const statusLine = h('div', { class: 'muted small-text' });
@@ -84,7 +92,12 @@ export function aiSettingsUi() {
     try {
       paint(await request('/ai/key', { method: 'PUT', body: { key } }));
       keyInput.value = '';
-      notify('AI connected.', 'success');
+      try {
+        const check = await request('/ai/check', { method: 'POST' });
+        notify(`AI connected and tested (${check.model}).`, 'success');
+      } catch (e) {
+        notify(`Key saved, but the test request failed: ${e.message || 'unknown error'}`, 'error');
+      }
     } catch (e) {
       notify(e.message || 'The key could not be saved.', 'error');
     } finally { saveButton.disabled = false; }
