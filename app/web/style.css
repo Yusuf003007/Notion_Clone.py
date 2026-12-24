@@ -1279,6 +1279,15 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
   border-radius: var(--radius-sm); transition: background-color var(--dur-fast) var(--ease-out);
 }
 .page.meeting-note .row-property:hover { background: var(--surface-hover); }
+/* wide screens: properties become a grid of tinted chips, like the meeting header in the reference */
+@media (min-width: 900px) {
+  .page.meeting-note .row-properties { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); padding: var(--space-3); }
+  .page.meeting-note .row-property { flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; padding: var(--space-3); border-radius: var(--radius-md); background: var(--pal-mint); }
+  .page.meeting-note .row-property:nth-child(3n+1) { background: var(--pal-lavender); }
+  .page.meeting-note .row-property:nth-child(3n+2) { background: var(--pal-turquoise); }
+  .page.meeting-note .row-property:nth-child(3n) { background: var(--pal-yellow); }
+  .page.meeting-note .row-name { font-size: var(--text-xs); color: var(--ink-muted); }
+}
 .page.meeting-note .callout {
   background: var(--pal-lavender); color: var(--pal-lavender-ink);
   border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); box-shadow: none;
