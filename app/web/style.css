@@ -1390,8 +1390,7 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 .welcome-more { background: var(--pal-yellow, #fff3c4); }
 .welcome-more .type-quote .block-inner { color: var(--ink, #2d2a3e); }
 
-/* Welcome to Potion: no list markers on steps, key caps under each step */
-.welcome-step .mark { display: none; }
+/* Welcome to Potion: key caps under each step */
 .welcome-step { flex-direction: column; }
 .welcome-step .block-inner { min-width: 0; }
 .welcome-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
