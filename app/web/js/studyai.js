@@ -6,6 +6,7 @@ import { h, notify } from './ui.js';
 import { parseBlocks, parseInline, pageToMarkdown } from './studymd.js';
 import { createPage } from './sidebar.js';
 import { createBlockOps } from './editor.js';
+import { addPlanToCalendar } from './studyplan_calendar.js';
 
 const STARTERS = [
   'Explain Python OOP.',
@@ -49,6 +50,7 @@ const state = {
   quizTaken: 0,
   planSet: { minutes: 60, goals: '', subjects: {} },
   plan: null,
+  planOnCalendar: false,
 };
 
 let root = null;
@@ -771,6 +773,7 @@ async function generatePlan() {
       body: { text: lines.join('\n'), minutes_per_day: ps.minutes },
     });
     state.plan = data.days;
+    state.planOnCalendar = false;
   } catch (e) {
     fail(e);
   } finally {
@@ -796,7 +799,17 @@ function planResult() {
     grid,
     h('div', { class: 'sa-composer' },
       h('span', { class: 'sa-muted', text: 'You can remove items before saving.' }),
+      h('button', { class: 'sa-small-button', text: state.planOnCalendar ? 'Added to calendar' : 'Add to calendar', disabled: state.planOnCalendar || null, onclick: () => addToCalendar() }),
       h('button', { class: 'sa-send', text: 'Save plan', onclick: () => savePlan() })));
+}
+
+async function addToCalendar() {
+  try {
+    const added = await addPlanToCalendar(state.plan);
+    if (added) { state.planOnCalendar = true; paint(); }
+  } catch (e) {
+    fail(e);
+  }
 }
 
 async function savePlan() {
