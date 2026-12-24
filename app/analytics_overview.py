@@ -38,26 +38,41 @@ def _done_property_ids(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     return found
 
 
-def task_counts(conn: sqlite3.Connection) -> dict:
-    """Finished and open tasks, counted over collections that have a 'Done' checkbox."""
-    done = open_ = 0
+def _project_progress(conn: sqlite3.Connection) -> list[dict]:
+    """One entry per collection that has a 'Done' checkbox: its name, finished and total tasks,
+    and the finished share in percent (None when the collection has no tasks)."""
+    projects = []
     for collection_id, short in _done_property_ids(conn):
+        name_row = conn.execute("SELECT name FROM collection WHERE id = ?", (collection_id,)).fetchone()
         rows = conn.execute(
-            "SELECT b.id, v.property_value FROM block b"
+            "SELECT v.property_value FROM block b"
             " LEFT JOIN block_property_value v ON v.parent_id = b.id AND v.property_short_id = ?"
             " WHERE b.collection_id = ? AND b.alive = 1",
             (short, collection_id)).fetchall()
-        for row in rows:
-            try:
-                ticked = bool(json.loads(row["property_value"])) if row["property_value"] else False
-            except (ValueError, TypeError):
-                ticked = False
-            if ticked:
-                done += 1
-            else:
-                open_ += 1
-    return {"done": done, "open": open_}
+        done = sum(1 for row in rows if _ticked(row["property_value"]))
+        total = len(rows)
+        projects.append({
+            "id": collection_id,
+            "name": (name_row["name"] if name_row else "") or "",
+            "done": done,
+            "total": total,
+            "percent": round(100.0 * done / total, 1) if total else None,
+        })
+    return projects
 
+
+def _ticked(raw) -> bool:
+    try:
+        return bool(json.loads(raw)) if raw else False
+    except (ValueError, TypeError):
+        return False
+
+
+def task_counts(projects: list[dict]) -> dict:
+    """Finished and open tasks, summed over the projects that have a 'Done' checkbox."""
+    done = sum(p["done"] for p in projects)
+    total = sum(p["total"] for p in projects)
+    return {"done": done, "open": total - done}
 
 def overview(conn: sqlite3.Connection, now_ms: int) -> dict:
     pages = conn.execute(
@@ -81,9 +96,11 @@ def overview(conn: sqlite3.Connection, now_ms: int) -> dict:
     days = [(datetime.fromtimestamp(daily_start / 1000) + timedelta(days=i)).strftime("%Y-%m-%d")
             for i in range(DAILY_DAYS)]
     weeks = [weekly_start_day + timedelta(weeks=i) for i in range(WEEKLY_WEEKS)]
+    projects = _project_progress(conn)
     return {
         "total_pages": pages,
         "daily_activity": [{"day": d, "changes": per_day.get(d, 0)} for d in days],
         "weekly_activity": [{"week_start": w.isoformat(), "changes": per_week.get(w, 0)} for w in weeks],
-        "tasks": task_counts(conn),
+        "tasks": task_counts(projects),
+        "projects": projects,
     }

@@ -122,6 +122,23 @@ class OverviewTest(unittest.TestCase):
         result = analytics_overview.overview(self.conn, ms(self.now))
         self.assertEqual(result["tasks"], {"done": 0, "open": 0})
 
+    def test_project_progress_percent(self):
+        cid = self._collection({"dn01": {"name": "Done", "type": "checkbox"}})
+        self._task(cid, "dn01", True)
+        self._task(cid, "dn01", True)
+        self._task(cid, "dn01", False)
+        self._task(cid, "dn01", False)
+        result = analytics_overview.overview(self.conn, ms(self.now))
+        project = next(p for p in result["projects"] if p["id"] == cid)
+        self.assertEqual((project["done"], project["total"], project["percent"]), (2, 4, 50.0))
+
+    def test_empty_project_has_no_percent(self):
+        cid = self._collection({"dn01": {"name": "Done", "type": "checkbox"}})
+        result = analytics_overview.overview(self.conn, ms(self.now))
+        project = next(p for p in result["projects"] if p["id"] == cid)
+        self.assertIsNone(project["percent"])
+        self.assertEqual(project["total"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
