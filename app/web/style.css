@@ -1294,3 +1294,24 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 @media (prefers-reduced-motion: reduce) {
   .page.meeting-note .page-icon { transition: none; }
 }
+
+/* meeting note section cards (grouped by js/meeting.js) */
+.page.meeting-note .meeting-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin-top: var(--space-6); }
+.page.meeting-note .meeting-card {
+  display: flex; flex-direction: column; gap: var(--space-2); min-width: 0;
+  padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg);
+  background: var(--surface-card); box-shadow: var(--shadow-soft);
+}
+.page.meeting-note .meeting-card.section-agenda { background: var(--pal-lavender); }
+.page.meeting-note .meeting-card.section-notes { background: var(--pal-mint); }
+.page.meeting-note .meeting-card.section-todo { background: var(--pal-yellow); }
+.page.meeting-note .meeting-card.section-decisions { background: var(--pal-pink); }
+.page.meeting-note .meeting-card-head .block-inner { font-size: 18px; font-weight: 650; color: var(--ink); margin: 0; }
+.page.meeting-note .meeting-card-body { display: flex; flex-direction: column; gap: 4px; }
+.page.meeting-note .meeting-card .block { margin: 0; }
+/* the intro callout keeps the lavender tint even though the editor adds a gray block color */
+.page.meeting-note .type-callout.color-gray_background { background: var(--pal-lavender); }
+.page.meeting-note .type-callout.color-gray_background .block-inner { color: var(--pal-lavender-ink); }
+@media (max-width: 600px) {
+  .page.meeting-note .meeting-sections { grid-template-columns: minmax(0, 1fr); }
+}

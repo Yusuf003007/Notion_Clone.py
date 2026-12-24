@@ -6,6 +6,7 @@ import { Edge, createPage, pageDelete, duplicatePage, openSearch, importContent,
 import { setupTabs, routeChanged, newTab, closeTab, selectTab, nextTab, refreshTabs, closePageTabs, activeRoute, SPECIAL_ROUTES } from './tabs.js';
 import { renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
 import { drawHomePage } from './home.js';
+import { layoutMeetingNote } from './meeting.js';
 import { commentsPanel, historyPanel } from './panel.js';
 import { startLive, assets } from './live.js';
 import { openChart } from './graph.js';
@@ -367,7 +368,9 @@ event.addEventListener('page-drawn', e => { if (e.detail.page === main && !speci
 event.addEventListener('page-drawn', e => {
   const root = e.detail.page?.root;
   const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
-  e.detail.page?.shell?.querySelector('.page')?.classList.toggle('meeting-note', isMeetingNote);
+  const pageEl = e.detail.page?.shell?.querySelector('.page');
+  pageEl?.classList.toggle('meeting-note', isMeetingNote);
+  if (isMeetingNote && pageEl) layoutMeetingNote(pageEl);
 });
 
 async function refreshAll() {
