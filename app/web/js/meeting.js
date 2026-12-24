@@ -18,7 +18,7 @@ function sectionKey(block) {
 
 // Groups every section of the note into a card, keeping the blocks in their original order.
 // Blocks before the first section (the intro callout) stay where they are.
-export function layoutMeetingNote(page) {
+export function layoutMeetingNote(page, { onAddDecision } = {}) {
   const blocks = page.querySelector('.blocks');
   if (!blocks || blocks.querySelector(':scope > .meeting-sections')) return;
 
@@ -49,6 +49,14 @@ export function layoutMeetingNote(page) {
     body.className = 'meeting-card-body';
     blocks.insertBefore(card, group.heading);
     head.append(group.heading);
+    if (group.key === 'decisions' && onAddDecision) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'meeting-card-action';
+      add.textContent = '+ Add decision';
+      add.addEventListener('click', () => onAddDecision());
+      head.append(add);
+    }
     for (const item of group.items) body.append(item);
     card.append(head, body);
     grid.append(card);

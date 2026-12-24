@@ -7,6 +7,7 @@ import { setupTabs, routeChanged, newTab, closeTab, selectTab, nextTab, refreshT
 import { renderCalendar, createMeetingNote, openMeetingNotes, startMeetingDetection, helpButton } from './special.js';
 import { drawHomePage } from './home.js';
 import { layoutMeetingNote } from './meeting.js';
+import { addDecision } from './decisions.js';
 import { commentsPanel, historyPanel } from './panel.js';
 import { startLive, assets } from './live.js';
 import { openChart } from './graph.js';
@@ -370,7 +371,11 @@ event.addEventListener('page-drawn', e => {
   const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
   const pageEl = e.detail.page?.shell?.querySelector('.page');
   pageEl?.classList.toggle('meeting-note', isMeetingNote);
-  if (isMeetingNote && pageEl) layoutMeetingNote(pageEl);
+  if (isMeetingNote && pageEl) {
+    layoutMeetingNote(pageEl, {
+      onAddDecision: () => addDecision(root.id, root.collection_id).catch(err => notify(err.message, 'error')),
+    });
+  }
 });
 
 async function refreshAll() {

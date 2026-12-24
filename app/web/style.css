@@ -1324,3 +1324,19 @@ html.dark #sidebar .sidebar-button.active { color: var(--pal-lavender-ink); }
 @media (max-width: 600px) {
   .page.meeting-note .meeting-sections { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Meeting note: action button in a card header (e.g. "+ Add decision") */
+.meeting-card-action {
+  margin-left: auto;
+  border: 1px solid var(--surface-hover, #e9e9e7);
+  background: var(--surface-card, #fff);
+  color: var(--ink, #37352f);
+  border-radius: var(--radius-sm, 6px);
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--dur-fast, 120ms) var(--ease-out, ease);
+}
+.meeting-card-action:hover { background: var(--surface-hover, #f1f1ef); }
+.meeting-card-action:focus-visible { outline: 2px solid var(--focus-ring, #6b8cff); outline-offset: 2px; }
