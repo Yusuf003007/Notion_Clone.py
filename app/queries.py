@@ -172,16 +172,42 @@ def _node_passes(row: dict, node: dict) -> bool:
         return False
 
 
-def sort_rows(rows: list[dict], sort: list[dict] | None) -> list[dict]:
+def _option_ranks(table_schema: dict | None, property) -> dict | None:
+    """For select/status properties: option id -> position in the schema's option list.
+    Sorting by these ranks follows the declared order (e.g. Low, Medium, High), not the ids."""
+    definition = (table_schema or {}).get(property)
+    if not isinstance(definition, dict) or definition.get("type") not in ("select", "status"):
+        return None
+    options = definition.get("options")
+    if not isinstance(options, list) or not options:
+        return None
+    return {str(o.get("id")): i for i, o in enumerate(options) if isinstance(o, dict)}
+
+
+def sort_rows(rows: list[dict], sort: list[dict] | None, table_schema: dict | None = None) -> list[dict]:
     if not sort:
         return rows
     result = list(rows)
     for rule in reversed(sort):
         property = rule.get("property")
         reversed_value = (rule.get("direction") or "ascending") == "descending"
-        result.sort(key=lambda s: _key(s.get("values", {}).get(property)),
-                   reverse=reversed_value)
+        ranks = _option_ranks(table_schema, property)
+        if ranks is None:
+            key_of = lambda s, p=property: _key(s.get("values", {}).get(p))
+        else:
+            key_of = lambda s, p=property, r=ranks: _rank_key(s.get("values", {}).get(p), r)
+        result.sort(key=key_of, reverse=reversed_value)
     return result
+
+
+def _rank_key(raw_value, ranks: dict):
+    """Empty last; known options by declared position; anything else after them, by text."""
+    if _is_empty(raw_value):
+        return (1, 0.0, "")
+    text = str(raw_value)
+    if text in ranks:
+        return (0, float(ranks[text]), "")
+    return (0, float(len(ranks)), text.lower())
 
 
 def _key(raw_value):
@@ -283,7 +309,7 @@ def run(rows: list[dict], query2: dict | None, chart_settings: dict | None = Non
              table_schema: dict | None = None) -> dict:
     q = query2 or {}
     filtered = apply_filter(rows, q.get("filter"))
-    sorted_items = sort_rows(filtered, q.get("sort"))
+    sorted_items = sort_rows(filtered, q.get("sort"), table_schema)
     group_list = group_rows(sorted_items, q.get("group_by"))
     result = {
         "total": len(rows),
@@ -349,7 +375,7 @@ def board(rows: list[dict], table_schema: dict, modules: list[dict]) -> dict:
             elif type == "chart":
                 result[m["id"]] = chart(set_items, table_schema, settings_value)
             elif type == "list":
-                sorted_flag = sort_rows(set_items, settings_value.get("sort")) if settings_value.get("sort") else sorted(
+                sorted_flag = sort_rows(set_items, settings_value.get("sort"), table_schema) if settings_value.get("sort") else sorted(
                     set_items, key=lambda s: s.get("created") or s.get("created_time") or 0, reverse=True)
                 result[m["id"]] = {"rows": [
                     {"id": s["id"], "title": s.get("title"), "icon": s.get("icon"),
