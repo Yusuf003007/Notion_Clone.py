@@ -47,8 +47,9 @@ def _project_progress(conn: sqlite3.Connection) -> list[dict]:
         rows = conn.execute(
             "SELECT v.property_value FROM block b"
             " LEFT JOIN block_property_value v ON v.parent_id = b.id AND v.property_short_id = ?"
-            " WHERE b.collection_id = ? AND b.alive = 1",
-            (short, collection_id)).fetchall()
+            " WHERE b.collection_id = ? AND b.alive = 1 AND b.moved_to_trash = 0 AND b.is_template = 0"
+            " AND b.id IS NOT (SELECT parent_id FROM collection WHERE id = ?)",
+            (short, collection_id, collection_id)).fetchall()
         done = sum(1 for row in rows if _ticked(row["property_value"]))
         total = len(rows)
         projects.append({
