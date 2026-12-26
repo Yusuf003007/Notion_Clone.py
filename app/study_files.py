@@ -38,8 +38,11 @@ def _txt_text(data: bytes) -> str:
 def _pdf_text(data: bytes) -> str:
     if not data.startswith(b"%PDF"):
         raise ValueError("This file is not a valid PDF.")
-    from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError:
+        raise ValueError("PDF support is not installed. Run: python3 -m pip install -r requirements.txt")
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
