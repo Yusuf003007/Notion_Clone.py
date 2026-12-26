@@ -48,6 +48,7 @@ const state = {
   quizSet: { count: 5, difficulty: 'medium', types: ['multiple_choice', 'true_false', 'short_answer'] },
   quiz: null,
   quizTaken: 0,
+  quizList: [],
   planSet: { minutes: 60, goals: '', subjects: {} },
   plan: null,
   planOnCalendar: false,
@@ -66,7 +67,7 @@ export async function drawStudyAssistant(holder) {
     state.conversations = list.conversations;
     if (state.conversations.length) await openChat(state.conversations[0].id, false);
     await loadSummaries().catch(() => {});
-    await request('/study/quizzes').then(q => { state.quizTaken = q.taken; }).catch(() => {});
+    await loadQuizList().catch(() => {});
   } catch (e) {
     fail(e);
   } finally {
@@ -159,6 +160,7 @@ async function send(text) {
 // Puts text in the question box (used by "Explain Concept") so the user can finish it before sending.
 function prefill(text) {
   state.draft = text;
+  state.view = 'chat';
   paint();
   const input = root.querySelector('.sa-input');
   if (input) {
@@ -421,6 +423,29 @@ async function selectedNotesText() {
   return parts.join('\n\n---\n\n');
 }
 
+async function uploadSummary(file) {
+  if (state.busy) return;
+  state.busy = true;
+  state.result = null;
+  paint();
+  try {
+    const form = new FormData();
+    form.append('kind', state.kind);
+    form.append('file', file);
+    const data = await request('/study/summarize-file', { method: 'POST', form });
+    state.result = {
+      kind: data.kind,
+      text: data.result,
+      title: `${KIND_LABEL[data.kind]}: ${data.filename}`.slice(0, 200),
+    };
+  } catch (e) {
+    fail(e);
+  } finally {
+    state.busy = false;
+    paint();
+  }
+}
+
 async function summarize() {
   if (!state.selected.size || state.busy) return;
   state.busy = true;
@@ -521,6 +546,20 @@ function summaryCard() {
       h('span', { class: 'sa-muted', text: state.selected.size ? `${state.selected.size} note(s) selected` : 'Select one or more notes.' }),
       send));
   }
+  children.push(h('div', { class: 'sa-upload' },
+    h('span', { class: 'sa-muted', text: 'Or summarize a file (PDF, TXT or DOCX, up to 5 MB). Files are not saved.' }),
+    h('label', { class: 'sa-small-button sa-upload-button' }, state.busy ? 'Summarizing…' : 'Choose file',
+      h('input', {
+        type: 'file',
+        accept: '.pdf,.txt,.docx',
+        class: 'sa-file-input',
+        disabled: state.busy || null,
+        onchange: e => {
+          const file = e.target.files[0];
+          e.target.value = '';
+          if (file) uploadSummary(file);
+        },
+      }))));
   if (state.result) {
     children.push(h('div', { class: 'sa-result' },
       h('h4', { text: state.result.title }),
@@ -584,7 +623,44 @@ function quizSetup() {
     }))),
     h('div', { class: 'sa-composer' },
       h('span', { class: 'sa-muted', text: state.selected.size ? `${state.selected.size} note(s) selected` : 'Select one or more notes.' }),
-      generate));
+      generate),
+    savedQuizzes());
+}
+
+async function loadQuizList() {
+  const q = await request('/study/quizzes');
+  state.quizTaken = q.taken;
+  state.quizList = q.quizzes;
+}
+
+function savedQuizzes() {
+  const list = state.quizList;
+  return h('div', { class: 'sa-saved' },
+    h('h4', { text: 'Saved quizzes' }),
+    list.length
+      ? h('div', { class: 'sa-subjects' }, ...list.map(q => h('button', {
+        class: 'sa-chip',
+        text: `${q.title} · ${q.difficulty} · ${q.attempts} attempt${q.attempts === 1 ? '' : 's'}`,
+        onclick: () => openSavedQuiz(q.id),
+      })))
+      : h('p', { class: 'sa-muted', text: 'No saved quizzes yet. Create one above.' }));
+}
+
+async function openSavedQuiz(id) {
+  try {
+    const data = await request(`/study/quizzes/${id}`);
+    state.quiz = {
+      title: data.title,
+      difficulty: data.difficulty,
+      questions: data.questions,
+      answers: {},
+      finished: false,
+      quizId: data.id,
+    };
+    paint();
+  } catch (e) {
+    fail(e);
+  }
 }
 
 async function generateQuiz() {
@@ -647,7 +723,7 @@ async function finishQuiz() {
       q.quizId = saved.id;
     }
     await request(`/study/quizzes/${q.quizId}/results`, { method: 'POST', body: { correct, total } });
-    state.quizTaken += 1;
+    loadQuizList().catch(() => {});
   } catch (e) {
     fail(e);
   }

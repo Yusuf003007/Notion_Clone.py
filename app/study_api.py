@@ -19,7 +19,7 @@ import time
 
 from flask import Blueprint, abort, jsonify, request
 
-from . import ai, db
+from . import ai, db, study_files
 
 study_api = Blueprint("study_api", __name__, url_prefix="/api/study")
 
@@ -96,6 +96,8 @@ def _local_only() -> None:
 
 @study_api.before_request
 def _limit_body():
+    if request.endpoint == "study_api.summarize_file":
+        return None  # uploads have their own size limit in the view
     if request.content_length and request.content_length > MAX_BODY_BYTES:
         return _error("Request body is too large.", 413)
     return None
@@ -279,6 +281,36 @@ def summarize():
     return jsonify({"kind": kind, "result": result})
 
 
+@study_api.post("/summarize-file")
+def summarize_file():
+    """Summarizes the text of one uploaded PDF, TXT or DOCX file. The file is read in memory and not stored."""
+    _local_only()
+    kind = request.form.get("kind", "")
+    upload = request.files.get("file")
+    if kind not in ai.SUMMARY_TASKS:
+        return _error("Unknown summary type.", 400)
+    if upload is None or not upload.filename:
+        return _error("Choose a file to upload.", 400)
+    if request.content_length and request.content_length > study_files.MAX_FILE_BYTES + 64 * 1024:
+        return _error("The file is larger than 5 MB.", 413)
+    try:
+        text = study_files.extract_text(upload.filename, upload.read(study_files.MAX_FILE_BYTES + 1))
+    except ValueError as e:
+        return _error(str(e), 400)
+    if len(text) > ai.MAX_INPUT_CHARS:
+        return _error(f"The file text is too long ({len(text)} characters, max {ai.MAX_INPUT_CHARS}).", 413)
+    conn = _connection()
+    try:
+        result = ai.summarize_notes(conn, kind, text)
+    except ai.AINotConnected as e:
+        return jsonify({"error": str(e), "connected": False}), 503
+    except ai.AIError as e:
+        return _error(str(e), 502)
+    finally:
+        conn.close()
+    return jsonify({"kind": kind, "result": result, "filename": upload.filename})
+
+
 @study_api.get("/summaries")
 def list_summaries():
     conn = _connection()
@@ -376,6 +408,26 @@ def list_quizzes():
         return jsonify({"taken": taken, "quizzes": [dict(r) for r in rows]})
     finally:
         conn.close()
+
+
+@study_api.get("/quizzes/<quiz_id>")
+def get_quiz(quiz_id: str):
+    conn = _connection()
+    try:
+        row = conn.execute(
+            "SELECT id, title, difficulty, questions, created_at FROM ai_quizzes WHERE id = ?", (quiz_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return _error("Quiz not found.", 404)
+    return jsonify({
+        "id": row["id"],
+        "title": row["title"],
+        "difficulty": row["difficulty"],
+        "questions": json.loads(row["questions"]),
+        "created_at": row["created_at"],
+    })
 
 
 @study_api.post("/quizzes")
