@@ -57,7 +57,7 @@ class OperationError(Exception):
     pass
 
 
-SHORT_ID = re.compile(r"^[A-Za-z0-9]{1,16}$")
+SHORT_ID = re.compile(r"^[A-Za-z0-9_]{1,16}$")
 
 
 def _read_row(conn, table: str, record_id: str) -> sqlite3.Row | None:
