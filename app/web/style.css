@@ -408,7 +408,7 @@ html.dark .card { background: #252525; }
 .list-title { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-properties { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); }
 .calendar-top { display: flex; align-items: center; gap: 4px; padding: 10px 2px; }
-.calendar { display: grid; grid-template-columns: repeat(7, minmax(110px, 1fr)); border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
 .calendar-day-name { padding: 4px 8px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: right; }
 .calendar-day { min-height: 112px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px; display: flex; flex-direction: column; gap: 3px; }
 .calendar-day.other-month { background: var(--bg2); }

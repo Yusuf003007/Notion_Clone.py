@@ -761,7 +761,7 @@ async function editRollup(ctx, short, target) {
 // property list of the row page
 
 export function rowProperties(info, rowId, refresh) {
-  const ctx = { newCollectionKey: info.collection.id, schemaValue: info.collection.schema, refresh };
+  const ctx = { newCollectionKey: info.collection.id, sema: info.collection.schema, schemaValue: info.collection.schema, refresh };
   const row = { id: rowId, values: info.values, title: titleText(B[rowId]) };
   const holder = h('div', { class: 'row-properties' });
   for (const [short, definition] of Object.entries(ctx.schemaValue)) {
