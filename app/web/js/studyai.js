@@ -159,6 +159,7 @@ async function send(text) {
 // Puts text in the question box (used by "Explain Concept") so the user can finish it before sending.
 function prefill(text) {
   state.draft = text;
+  state.view = 'chat';
   paint();
   const input = root.querySelector('.sa-input');
   if (input) {
@@ -421,6 +422,29 @@ async function selectedNotesText() {
   return parts.join('\n\n---\n\n');
 }
 
+async function uploadSummary(file) {
+  if (state.busy) return;
+  state.busy = true;
+  state.result = null;
+  paint();
+  try {
+    const form = new FormData();
+    form.append('kind', state.kind);
+    form.append('file', file);
+    const data = await request('/study/summarize-file', { method: 'POST', form });
+    state.result = {
+      kind: data.kind,
+      text: data.result,
+      title: `${KIND_LABEL[data.kind]}: ${data.filename}`.slice(0, 200),
+    };
+  } catch (e) {
+    fail(e);
+  } finally {
+    state.busy = false;
+    paint();
+  }
+}
+
 async function summarize() {
   if (!state.selected.size || state.busy) return;
   state.busy = true;
@@ -521,6 +545,20 @@ function summaryCard() {
       h('span', { class: 'sa-muted', text: state.selected.size ? `${state.selected.size} note(s) selected` : 'Select one or more notes.' }),
       send));
   }
+  children.push(h('div', { class: 'sa-upload' },
+    h('span', { class: 'sa-muted', text: 'Or summarize a file (PDF, TXT or DOCX, up to 5 MB). Files are not saved.' }),
+    h('label', { class: 'sa-small-button sa-upload-button' }, state.busy ? 'Summarizing…' : 'Choose file',
+      h('input', {
+        type: 'file',
+        accept: '.pdf,.txt,.docx',
+        class: 'sa-file-input',
+        disabled: state.busy || null,
+        onchange: e => {
+          const file = e.target.files[0];
+          e.target.value = '';
+          if (file) uploadSummary(file);
+        },
+      }))));
   if (state.result) {
     children.push(h('div', { class: 'sa-result' },
       h('h4', { text: state.result.title }),
