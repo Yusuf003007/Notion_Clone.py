@@ -224,3 +224,18 @@ def test_validate_quiz_drops_bad_questions(monkeypatch):
     ]}
     result = ai_module._validate_questions(raw, list(ai_module.QUIZ_TYPES))
     assert [q["question"] for q in result] == ["good", "tf"]
+
+
+def test_saved_quiz_can_be_opened_with_its_questions(client):
+    body = {
+        "title": "Quiz: Python",
+        "difficulty": "easy",
+        "questions": [{"type": "true_false", "question": "Lists are mutable.", "answer": "True", "explanation": "Yes."}],
+    }
+    quiz_id = client.post("/api/study/quizzes", json=body).get_json()["id"]
+    response = client.get(f"/api/study/quizzes/{quiz_id}")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["id"] == quiz_id and data["title"] == "Quiz: Python"
+    assert data["questions"][0]["question"] == "Lists are mutable."
+    assert client.get("/api/study/quizzes/missing").status_code == 404

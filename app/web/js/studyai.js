@@ -48,6 +48,7 @@ const state = {
   quizSet: { count: 5, difficulty: 'medium', types: ['multiple_choice', 'true_false', 'short_answer'] },
   quiz: null,
   quizTaken: 0,
+  quizList: [],
   planSet: { minutes: 60, goals: '', subjects: {} },
   plan: null,
   planOnCalendar: false,
@@ -66,7 +67,7 @@ export async function drawStudyAssistant(holder) {
     state.conversations = list.conversations;
     if (state.conversations.length) await openChat(state.conversations[0].id, false);
     await loadSummaries().catch(() => {});
-    await request('/study/quizzes').then(q => { state.quizTaken = q.taken; }).catch(() => {});
+    await loadQuizList().catch(() => {});
   } catch (e) {
     fail(e);
   } finally {
@@ -622,7 +623,44 @@ function quizSetup() {
     }))),
     h('div', { class: 'sa-composer' },
       h('span', { class: 'sa-muted', text: state.selected.size ? `${state.selected.size} note(s) selected` : 'Select one or more notes.' }),
-      generate));
+      generate),
+    savedQuizzes());
+}
+
+async function loadQuizList() {
+  const q = await request('/study/quizzes');
+  state.quizTaken = q.taken;
+  state.quizList = q.quizzes;
+}
+
+function savedQuizzes() {
+  const list = state.quizList;
+  return h('div', { class: 'sa-saved' },
+    h('h4', { text: 'Saved quizzes' }),
+    list.length
+      ? h('div', { class: 'sa-subjects' }, ...list.map(q => h('button', {
+        class: 'sa-chip',
+        text: `${q.title} · ${q.difficulty} · ${q.attempts} attempt${q.attempts === 1 ? '' : 's'}`,
+        onclick: () => openSavedQuiz(q.id),
+      })))
+      : h('p', { class: 'sa-muted', text: 'No saved quizzes yet. Create one above.' }));
+}
+
+async function openSavedQuiz(id) {
+  try {
+    const data = await request(`/study/quizzes/${id}`);
+    state.quiz = {
+      title: data.title,
+      difficulty: data.difficulty,
+      questions: data.questions,
+      answers: {},
+      finished: false,
+      quizId: data.id,
+    };
+    paint();
+  } catch (e) {
+    fail(e);
+  }
 }
 
 async function generateQuiz() {
@@ -685,7 +723,7 @@ async function finishQuiz() {
       q.quizId = saved.id;
     }
     await request(`/study/quizzes/${q.quizId}/results`, { method: 'POST', body: { correct, total } });
-    state.quizTaken += 1;
+    loadQuizList().catch(() => {});
   } catch (e) {
     fail(e);
   }

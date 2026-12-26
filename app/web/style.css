@@ -2017,3 +2017,6 @@ html.dark .sa-root {
 .sa-root .sa-upload { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
 .sa-root .sa-upload-button { position: relative; cursor: pointer; }
 .sa-root .sa-file-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+.sa-root .sa-saved { margin-top: 18px; }
+.sa-root .sa-saved h4 { margin: 0 0 8px; }

@@ -410,6 +410,26 @@ def list_quizzes():
         conn.close()
 
 
+@study_api.get("/quizzes/<quiz_id>")
+def get_quiz(quiz_id: str):
+    conn = _connection()
+    try:
+        row = conn.execute(
+            "SELECT id, title, difficulty, questions, created_at FROM ai_quizzes WHERE id = ?", (quiz_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return _error("Quiz not found.", 404)
+    return jsonify({
+        "id": row["id"],
+        "title": row["title"],
+        "difficulty": row["difficulty"],
+        "questions": json.loads(row["questions"]),
+        "created_at": row["created_at"],
+    })
+
+
 @study_api.post("/quizzes")
 def save_quiz():
     data = request.get_json(silent=True)
