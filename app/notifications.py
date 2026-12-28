@@ -1,9 +1,9 @@
 """Notification generation.
 
 Types:
-  bahsetme: notify a user when they are mentioned in text
-  atama: notify a user when they are assigned to a person property
-  duzenleme: notify followers when someone else edits a followed page
+  mention: notify a user when they are mentioned in text
+  assign: notify a user when they are assigned to a person property
+  edit: notify followers when someone else edits a followed page
   reminder: notify a user when a date mention or date property reminder is due
 
 User IDs: the local window uses "yerel-user"; users connecting over the network use "ag:<name>".

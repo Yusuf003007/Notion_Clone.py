@@ -1,8 +1,8 @@
 """Starts the app in server mode (--browser) and checks that the main endpoints respond.
 
-From source:        python paketleme/duman_testi.py
-Built file:         python paketleme/duman_testi.py dist/Potion.exe
-                  python paketleme/duman_testi.py dist/Potion.app/Contents/MacOS/Potion
+From source:        python installer/smoke_test.py
+Built file:         python installer/smoke_test.py dist/Potion.exe
+                  python installer/smoke_test.py dist/Potion.app/Contents/MacOS/Potion
 Data is written to a new empty temporary folder on each run; your real notes are never touched.
 """
 import json
@@ -71,15 +71,15 @@ def main() -> int:
                 "fts5": bool(state.get("fts5")),
                 "workspace": len(fields) > 0,
                 "diagnostics": diagnostics.get("version") == state.get("version"),
-                "arayuz": "<title>Potion</title>" in page,
+                "interface": "<title>Potion</title>" in page,
             }
             for path_value in ("/style.css", "/js/app.js", "/js/editor.js", "/js/database.js", "/icon.png"):
                 audit_entries[path_value] = fetch(base + path_value)[0] == 200
         finally:
             close(process)
 
-    for ad, done in audit_entries.items():
-        print(f"{'done' if done else 'FAIL '}  {ad}")
+    for name, done in audit_entries.items():
+        print(f"{'done' if done else 'FAIL '}  {name}")
     print(f"Potion {state.get('version')} · SQLite {state.get('sqlite')} · {diagnostics.get('isletim')}")
     return 0 if all(audit_entries.values()) else 1
 

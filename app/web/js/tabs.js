@@ -1,4 +1,4 @@
-// Sekme cubugu.
+// Tab bar.
 // Ctrl+T new tab, Ctrl+W close, Ctrl+Tab / Ctrl+Shift+Tab switch, middle click closes,
 // Ctrl+click in the sidebar opens the page in a new tab. Tabs are restored on reopen.
 import { pageName } from './api.js';

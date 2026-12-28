@@ -4,7 +4,7 @@ Potion is a note, task, and database application. Pages are made of blocks, and 
 
 Potion is a project for the Python Programming course at Manisa Celal Bayar University.
 
-Version: 1.0.0
+Version: 1.1.0
 
 ## Features
 
@@ -13,6 +13,8 @@ Version: 1.0.0
 - **Filtering and grouping:** filters, sorting, grouping, sub-grouping, and relative date filters.
 - **Properties:** formulas, relations, rollups, people, dates, verification, locations, and button properties.
 - **Planning:** sub-items, timeline dependencies, row templates, and automations.
+- **Study tools:** AI Study Assistant with chat, note and file summaries (PDF, TXT, DOCX), quizzes, and study plans. The AI features need your own API key.
+- **Focus and habits:** Pomodoro timer, Habit Tracker, and a weekly planner.
 - **Collaboration on the local network:** shared editing, comments, @mentions, reminders, and an inbox.
 - **Search:** full-text search, search filters, and find and replace within a page.
 - **History:** undo, redo, and restoring an earlier version from page history.
@@ -25,8 +27,8 @@ Ready-made builds are on the Releases page of the GitHub repository.
 
 | System | File |
 |---|---|
-| Windows 10 and 11, 64-bit | `Potion-1.0.0-windows-x64.exe` |
-| macOS 11 and later, Apple Silicon | `Potion-1.0.0-macos-arm64.zip` |
+| Windows 10 and 11, 64-bit | `Potion-1.1.0-windows-x64.exe` |
+| macOS 11 and later, Apple Silicon | `Potion-1.1.0-macos-arm64.zip` |
 
 On Windows, run the exe file. Because the app is not signed, SmartScreen may show a warning. In that case, choose More info, then Run anyway. The window uses WebView2, which is included in Windows 11 and is installed on most Windows 10 computers.
 
@@ -44,9 +46,9 @@ python -m pip install -r requirements.txt
 
 | Command | Purpose |
 |---|---|
-| `calistir.bat` | Opens the desktop window on Windows |
-| `bash calistir.sh` | Opens the desktop window on macOS and Linux |
-| `calistir.bat --browser` | Runs only the server; the app is used from a browser |
+| `run.bat` | Opens the desktop window on Windows |
+| `bash run.sh` | Opens the desktop window on macOS and Linux |
+| `run.bat --browser` | Runs only the server; the app is used from a browser |
 
 While developing, set the `POTION_VERI` environment variable to use a separate data folder so that your real notes are not touched:
 
@@ -57,28 +59,28 @@ export POTION_VERI=/tmp/potion-test
 
 The first line is for Windows; the second is for macOS and Linux.
 
-`python paketleme/duman_testi.py` (smoke test) starts the app with empty temporary data and checks that the main endpoints respond. To test a built file, pass its path as an argument: `python paketleme/duman_testi.py dist/Potion.exe`
+`python installer/smoke_test.py` (smoke test) starts the app with empty temporary data and checks that the main endpoints respond. To test a built file, pass its path as an argument: `python installer/smoke_test.py dist/Potion.exe`
 
 ## Building
 
 ```
-python -m pip install -r requirements-derleme.txt
+python -m pip install -r requirements-build.txt
 ```
 
 | System | Command | Output |
 |---|---|---|
-| Windows | `derle.bat` | `dist\Potion.exe` |
-| macOS | `bash derle.sh` | `dist/Potion.app` |
+| Windows | `build.bat` | `dist\Potion.exe` |
+| macOS | `bash build.sh` | `dist/Potion.app` |
 
 PyInstaller builds only for the operating system it runs on. The Windows file is produced on Windows, and the macOS file on macOS.
 
 ### Releasing from GitHub
 
-When a tag starting with `v` is pushed, the workflow in `.github/workflows/derle.yml` builds for Windows and macOS, runs the smoke test on both, and uploads the files to the Releases page.
+When a tag starting with `v` is pushed, the workflow in `.github/workflows/build.yml` builds for Windows and macOS, runs the smoke test on both, and uploads the files to the Releases page.
 
 ```
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 The tag must match `__version__` in `app/__init__.py`. The workflow can also be started by hand from the Actions tab. In that case, the files are added to the workflow outputs instead of Releases.
@@ -102,7 +104,7 @@ app/                  application
   desktop.py          operating system integration
   seed.py             example content on first launch
   web/                user interface: HTML, CSS, and JavaScript
-paketleme/            PyInstaller spec, macOS icon, and smoke test
+installer/            PyInstaller spec, macOS icon, and smoke test
 .github/workflows/    GitHub Actions build workflow
 start.py              entry point for the built application
 ```

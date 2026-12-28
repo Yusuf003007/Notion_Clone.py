@@ -265,7 +265,7 @@ function pageMenu(target) {
     { name: 'Small text', icon: 'ᴀ', selected: !!f.page_small_text, click: () => write('page_small_text', !f.page_small_text || null) },
     { name: 'Full width', icon: '↔', selected: !!f.page_full_width, click: () => write('page_full_width', !f.page_full_width || null) },
     { name: 'Lock page', icon: '🔒', selected: !!f.block_locked, click: () => { write('block_locked', !f.block_locked || null); setTimeout(topBar, 50); } },
-    { name: 'Check as template', icon: '📋', selected: !!b.is_template, click: async () => { b.is_template = !b.is_template; await tx([op.set('block', b.id, ['is_template'], b.is_template ? 1 : 0)]); edge.upload(); topBar(); } },
+    { name: 'Mark as template', icon: '📋', selected: !!b.is_template, click: async () => { b.is_template = !b.is_template; await tx([op.set('block', b.id, ['is_template'], b.is_template ? 1 : 0)]); edge.upload(); topBar(); } },
     { name: 'Focus mode', icon: '🎯', shortcut: 'Ctrl+Shift+F', click: () => focusMode() },
     { splitter: true },
     { name: 'Duplicate', icon: '⧉', click: () => duplicatePage(b.id) },
@@ -298,7 +298,7 @@ async function movePage(target) {
   }
 }
 
-// yan panel
+// side panel
 function panelChange(kind, option) {
   panel = panel === kind && !option ? null : kind;
   panelDraw(option);
@@ -342,7 +342,7 @@ function peekClose(refresh = true) {
   peekId = null;
   document.body.classList.remove('peek-open');
   activePage = main;
-  if (refresh) sendAll().then(() => main.dbler.forEach(v => v.refresh()));
+  if (refresh) sendAll().then(() => main.databases.forEach(v => v.refresh()));
 }
 
 $('#peek-close').addEventListener('click', () => peekClose());
@@ -429,7 +429,7 @@ function sidebarChange() {
   topBar();
 }
 
-// odak modu
+// focus mode
 let focusTimer = null;
 function focusMode() {
   const open = document.body.classList.toggle('focus-mode');
@@ -455,7 +455,7 @@ function focusMode() {
     h('button', { class: 'small-button', text: '✕', title: 'Exit focus mode (Esc)', onclick: () => focusMode() })));
 }
 
-// klavye
+// keyboard
 document.addEventListener('keydown', e => {
   const ctrl = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();

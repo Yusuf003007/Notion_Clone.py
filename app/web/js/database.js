@@ -269,7 +269,7 @@ const fillVariables = m => String(m ?? '').replaceAll('{{today}}', dateKey(new D
 function propertyButton(definition, row) {
   const b = definition.button || {};
   return h('button', {
-    class: 'property-button', title: b.actions?.length ? `${b.actions.length} action` : 'No actions yet. Choose "Set button" from the column header',
+    class: 'property-button', title: b.actions?.length ? `${b.actions.length} action${b.actions.length === 1 ? '' : 's'}` : 'No actions yet. Choose "Set button" from the column header',
     onclick: e => { e.stopPropagation(); runPropertyButton(definition, row, e.currentTarget); },
   }, h('span', { text: b.icon || '⏺' }), h('span', { text: b.name || definition.name || 'Button' }));
 }
@@ -330,7 +330,7 @@ const BUTTON_ACTIONS = {
   select: [['set', 'Set to this option'], ['clear', 'Clear']],
   status: [['set', 'Set to this status']],
 };
-const BUTTON_ACTION_NAMES = { update: 'Update this record property', row: 'Add record to another database', ac: 'Open page or link', icon: 'Change record icon', notify: 'Show notification' };
+const BUTTON_ACTION_NAMES = { update: 'Update a property of this record', row: 'Add record to another database', open: 'Open page or link', icon: 'Change record icon', notify: 'Show notification' };
 const firstOperation = t => (BUTTON_ACTIONS[t] || [['set']])[0][0].split(':')[0];
 
 function setPropertyButton(ctx, short) {
@@ -359,7 +359,7 @@ function setPropertyButton(ctx, short) {
         else if (e.operation === 'set' && t !== 'checkbox') fields.push(enter(e.value, t === 'number' ? 'Number' : 'Text ({{today}}, {{ben}} available)', v => { e.value = t === 'number' ? Number(v) : v; }));
         else if (e.operation === 'artir') fields.push(enter(e.value ?? 1, 'Increase', v => { e.value = Number(v) || 1; }));
       } else if (e.type === 'row') {
-        fields = [choice([['', 'Database select...'], ...kl.map(k => [k.id, (k.icon || '🗃') + ' ' + (k.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
+        fields = [choice([['', 'Select a database...'], ...kl.map(k => [k.id, (k.icon || '🗃') + ' ' + (k.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
           enter(e.title, 'Title ({{today}} available)', v => { e.title = v; }),
           h('label', { class: 'small-text' }, h('input', { type: 'checkbox', checked: !!e.ac, onchange: x => { e.ac = x.target.checked; } }), ' Open when created')];
       } else if (e.type === 'open') {
@@ -402,7 +402,7 @@ function setPropertyButton(ctx, short) {
   draw();
 }
 
-// dogrulama
+// verification
 // states: verified / expired / none
 const VERIFY_OPTIONS = [{ id: 'verified', value: 'Verified', color: 'blue' }, { id: 'expired', value: 'Expired', color: 'orange' }, { id: 'none', value: 'Not verified', color: 'gray' }];
 function verifyStatus(d) {
@@ -551,7 +551,7 @@ export async function propertyAdd(ctx, target, { view } = {}) {
         const twoWay = await new Promise(resolveOne => {
           let selection = null;
           menu(target, [{ title: 'Relation direction' },
-            { name: `Two directional`, icon: '⇄', description: `"${targetName}" shown inside the reverse property`, click: () => { selection = true; } },
+            { name: 'Two-way', icon: '⇄', description: `"${targetName}" shown inside the reverse property`, click: () => { selection = true; } },
             { name: 'One-way', icon: '→', description: 'Only visible in this database', click: () => { selection = false; } }],
             { width: 300, on_close: () => setTimeout(() => resolveOne(selection), 0) });
         });
@@ -606,7 +606,7 @@ export function propertyMenu(ctx, short, target, { view, vt } = {}) {
   if (t === 'unique_id') items.push({ name: 'Prefix' + (definition.prefix ? `: ${definition.prefix}` : ' (e.g. GRV)'), icon: '№', click: async () => { const o = await ask('ID prefix', definition.prefix || '', { description: 'Example: GRV -> GRV-1, GRV-2 ...' }); if (o !== null) { await schemaWrite(ctx, short, ['prefix'], o.trim().toUpperCase().slice(0, 10) || null); ctx.refresh(); } } });
   if (t === 'rollup') items.push({ name: 'Rollup settings', icon: '∑', click: () => editRollup(ctx, short, target) });
   if (t === 'relation') items.push({
-    name: definition.property ? 'Two directional' : 'Make two-directional', icon: '⇄', selected: !!definition.property,
+    name: definition.property ? 'Two-way' : 'Make two-way', icon: '⇄', selected: !!definition.property,
     description: definition.property ? 'Click to make it one-way' : 'Adds a reverse property to the other database',
     click: () => twoWayChange(ctx, short),
   });
@@ -649,7 +649,7 @@ async function twoWayChange(ctx, short) {
   const otherCol = columnList.find(k => k.id === definition.collection_id);
   if (!otherCol) { notify('Linked database not found', 'error'); return; }
   if (definition.property) {
-    if (!await confirmBtn(`"${otherCol.name}" reverse property will be removed? Links here are kept.`, { yes: 'Make one-directional' })) return;
+    if (!await confirmBtn(`"${otherCol.name}" reverse property will be removed? Links here are kept.`, { yes: 'Make one-way' })) return;
     const ops = [op.set('collection', ctx.newCollectionKey, ['schema', short, 'property'], null)];
     if (otherCol.schema?.[definition.property]) ops.push(op.set('collection', otherCol.id, ['schema', definition.property], null));
     await tx(ops);
@@ -703,7 +703,7 @@ export function editFormula(ctx, short) {
     clearTimeout(timestamp);
     timestamp = setTimeout(async () => {
       try {
-        const r = await request('/formula/try', { method: 'POST', body: { newCollectionKey: ctx.newCollectionKey, short, formula: field.value } });
+        const r = await request('/formula/try', { method: 'POST', body: { collection_id: ctx.newCollectionKey, short, formula: field.value } });
         preview.innerHTML = '';
         if (r.error) { preview.append(h('span', { class: 'error-value', text: '⚠ ' + r.error })); return; }
         preview.append(...r.results.map(x => h('div', { class: 'formula-result' }, h('span', { class: 'muted', text: x.title }),
@@ -1525,7 +1525,7 @@ export class dataDb {
     this.bodyEl.append(holder);
   }
 
-  // form: soru = property, gonder = new row
+  // form: question = property, submit = new row
   formDraw() {
     const settingsData = this.g.format?.form || {};
     const questions = settingsData.sorular || {};
@@ -1629,7 +1629,7 @@ export class dataDb {
     this.bodyEl.append(map, h('div', { class: 'muted small-text db-note', text: `${pointList.length} locations shown` + (missing ? ` · ${missing} records have no location (click the "${this.schemaObj[short].name}" cell in table view to add one)` : '') }));
   }
 
-  // gosterge panel
+  // dashboard
   // The dashboard consists of modules. The view's Filter
   // is the global filter; each module's own filter, calculation and width are inside format.dashboard.modules.
   defaultModule(type) {
@@ -1676,7 +1676,7 @@ export class dataDb {
       const ratio = r.total ? Math.round(100 * r.done / r.total) : 0;
       return h('div', { class: 'metric-number' }, h('div', { class: 'metric-big', text: ratio + '%' }),
         h('div', { class: 'progress-track' }, h('div', { class: 'progress-fill', style: { width: ratio + '%' } })),
-        h('div', { class: 'muted small-text', text: a.prop ? `${r.done ?? 0} / ${r.total ?? 0} · ${own(a.prop)}` : 'Property select (⋯)' }));
+        h('div', { class: 'muted small-text', text: a.prop ? `${r.done ?? 0} / ${r.total ?? 0} · ${own(a.prop)}` : 'Select a property (⋯)' }));
     }
     if (m.type === 'list') {
       const definition = this.schemaObj[a.prop];
@@ -1867,7 +1867,7 @@ export class dataDb {
 
   renderCalendar() {
     const tk = this.dateProperty();
-    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Calendar needs a date property. ', h('button', { class: 'button small', text: 'Date property select', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
+    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Calendar needs a date property. ', h('button', { class: 'button small', text: 'Select a date property', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
     const yearValue = this.monthValue.getFullYear(), monthValue = this.monthValue.getMonth();
     const headerBar = h('div', { class: 'calendar-top' },
       h('strong', { text: this.monthValue.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) }),
@@ -1924,7 +1924,7 @@ export class dataDb {
   // timeline
   timeDraw() {
     const tk = this.dateProperty();
-    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Timeline needs a date property. ', h('button', { class: 'button small', text: 'Date property select', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
+    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Timeline needs a date property. ', h('button', { class: 'button small', text: 'Select a date property', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
     const GUN_EN = 34, DAY_COUNT = 42;
     if (!this.zBas) { const b = new Date(); b.setDate(b.getDate() - ((b.getDay() + 6) % 7) - 7); this.zBas = new Date(b.getFullYear(), b.getMonth(), b.getDate()); }
     const rangeStart = this.zBas;
@@ -2014,7 +2014,7 @@ export class dataDb {
     });
   }
 
-  // paneller
+  // panels
   filterPanel(target, newProperty) {
     const q = this.g.query2 || {};
     const filter = clone(q.filter) || { operator: 'and', filters: [] };
@@ -2171,7 +2171,7 @@ export class dataDb {
     popover(target, holder, { width: 300 });
   }
 
-  // otomasyonlar
+  // automations
   // Runs on the server (app/automation.py): triggers whichever client changes it.
   async automationList() {
     const newCollectionKey = this.block.collection_id;
@@ -2181,7 +2181,7 @@ export class dataDb {
     const colGroups = await request('/collections').catch(() => []);
     const choice = (optionList, cellValue, f) => { const s = h('select', { class: 'input small' }, ...optionList.map(([v, label]) => h('option', { value: v, text: label, selected: String(v) === String(cellValue ?? '') }))); s.addEventListener('change', () => f(s.value)); return s; };
     const enter = (cellValue, ph, f) => { const g = h('input', { class: 'input small', value: cellValue ?? '', placeholder: ph }); g.addEventListener('input', () => f(g.value)); return g; };
-    const ACTION = { update: 'Update this record property', row: 'Add record to another database', notify: 'Send notification to inbox' };
+    const ACTION = { update: 'Update a property of this record', row: 'Add record to another database', notify: 'Send notification to inbox' };
     const holder = h('div', { class: 'automation-list' });
     const draw = () => {
       holder.innerHTML = '';
@@ -2207,7 +2207,7 @@ export class dataDb {
             if ((e.operation === 'set' || e.operation === 'add') && SELECT_TYPES.has(type)) field.push(choice([['', 'Select...'], ...(schemaDef[e.property].options || []).map(x => [x.id, x.value])], e.value, v => { e.value = v; }));
             else if (e.operation === 'set' && type !== 'checkbox') field.push(enter(e.value, type === 'number' ? 'Number' : 'Text ({{today}}, {{record}})', v => { e.value = type === 'number' ? Number(v) : v; }));
           } else if (e.type === 'row') {
-            field = [choice([['', 'Database select...'], ...colGroups.map(x => [x.id, (x.icon || '🗃') + ' ' + (x.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
+            field = [choice([['', 'Select a database...'], ...colGroups.map(x => [x.id, (x.icon || '🗃') + ' ' + (x.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
               enter(e.title, 'Title ({{record}}, {{today}})', v => { e.title = v; })];
           } else field = [enter(e.text, 'Notification text ({{record}})', v => { e.text = v; })];
           return h('div', { class: 'automation-action' }, h('span', { class: 'muted small-text', text: `${j + 1}. ${ACTION[e.type]}` }), ...field,
@@ -2236,7 +2236,7 @@ export class dataDb {
         h('button', { class: 'button blue', text: 'Save', onclick: async () => {
           await tx([op.set('collection', newCollectionKey, ['format', 'otomasyonlar'], list)]);
           this.v.collection.format = { ...(this.v.collection.format || {}), automations: list };
-          notify(`${list.filter(x => x.open !== false).length} automation active`);
+          notify(`Active automations: ${list.filter(x => x.open !== false).length}`);
           m.close();
         } }))), { width: 760 });
     draw();

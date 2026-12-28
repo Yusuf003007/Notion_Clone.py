@@ -382,7 +382,7 @@ def transaction_send():
 # live (real-time)
 @api.get("/live")
 def live_wait():
-    """Long poll: ?son=<seq>. Returns immediately on a new event, otherwise after ~20 s."""
+    """Long poll: ?last_time=<seq>. Returns immediately on a new event, otherwise after ~20 s."""
     try:
         last = int(request.args.get("last_time", "-1"))
     except ValueError:
@@ -544,7 +544,7 @@ def _op_summary(operations: list) -> str:
 
 
 def _rollup(conn, definition: dict, targets: list[str]):
-    """relation uzerinden toplama: count / sum / avg / min / max / show."""
+    """Rollup over a relation: count / sum / avg / min / max / show."""
     aggregate = definition.get("function", "count")
     if aggregate == "count":
         return float(len(targets))
@@ -1157,7 +1157,7 @@ def reaction(comment_id: str):
     return jsonify({"added": existing is None})
 
 
-# export aktarma
+# export
 
 def _markdown(conn, block_id: str, depth=0) -> str:
     b = conn.execute(

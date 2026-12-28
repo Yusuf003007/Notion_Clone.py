@@ -259,7 +259,7 @@ math { font-size: 1.1em; }
 .block.color-gray_background > .block-inner { background: var(--b-gray); } .block.color-brown_background > .block-inner { background: var(--b-brown); } .block.color-orange_background > .block-inner { background: var(--b-orange); } .block.color-yellow_background > .block-inner { background: var(--b-yellow); } .block.color-green_background > .block-inner { background: var(--b-green); } .block.color-blue_background > .block-inner { background: var(--b-blue); } .block.color-purple_background > .block-inner { background: var(--b-purple); } .block.color-pink_background > .block-inner { background: var(--b-pink); } .block.color-red_background > .block-inner { background: var(--b-red); }
 .color-sample { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 4px; font-weight: 600; }
 
-/* selection araci, gostergeler */
+/* selection tool, indicators */
 .selection-tool { position: fixed; z-index: 60; display: flex; align-items: center; background: var(--bg); border-radius: 6px; box-shadow: var(--shadow); padding: 2px; height: 34px; }
 .tool-button { padding: 4px 8px; border-radius: 4px; font-size: 14px; min-width: 28px; white-space: nowrap; }
 .tool-button:hover { background: var(--hover2); }
@@ -324,7 +324,7 @@ textarea.input { resize: vertical; }
 .cover-sample { height: 44px; border-radius: 4px; }
 .equation-preview { min-height: 40px; padding: 8px; background: var(--bg2); border-radius: 4px; text-align: center; }
 
-/* veritabani */
+/* database */
 .db { width: 100%; }
 .db-title { font-size: 20px; font-weight: 700; outline: none; padding: 4px 2px; }
 .db-title:empty::before { content: attr(data-ph); color: var(--muted); }
@@ -505,7 +505,7 @@ body.peek-open #peek { transform: none; }
 .shortcut-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); word-break: break-all; }
 .shortcut-table kbd { margin: 0; }
 
-/* odak modu */
+/* focus mode */
 body.focus-mode .page-body { max-width: 680px; }
 #focus-counter { position: fixed; right: 18px; bottom: 18px; z-index: 30; display: flex; align-items: center; gap: 8px; background: var(--bg); box-shadow: var(--shadow); border-radius: 20px; padding: 6px 12px; }
 .counter-text { font: 600 16px var(--mono); }
@@ -760,7 +760,7 @@ html.dark .chart-panel { background: #252525; }
 .automation-holder h2, .analytics h2, .audit h2 { font-weight: 700; }
 .automation-holder .row, .audit .row { display: flex; align-items: center; gap: 8px; }
 
-/* desktop kabugu
+/* desktop shell
    top row: sidebar-width left part + navigation arrows + tabs; sidebar: search box, pill row,
    Special / Team fields / Shared, bottom: customize + invite card + workspace. */
 :root { --sidebar: 260px; --tab-height: 38px; }
@@ -865,7 +865,7 @@ body.sidebar-closed #top-left .gap { width: 6px; flex: none; }
 .top-svg { display: inline-flex; }
 .top-button.icon-text .top-svg svg { width: 16px; height: 16px; display: block; }
 
-/* empty page: tek row ipucu */
+/* empty page: single-row hint */
 .empty-hint { color: var(--muted2); padding: 3px 2px; margin-top: 2px; cursor: text; font-size: 16px; }
 
 /* bottom-right help button and meeting card */
@@ -920,7 +920,7 @@ body.focus-mode #peek { top: 0; }
 .main-secondary-button { display: flex; align-items: center; gap: 6px; margin: 4px 2px 2px; padding: 4px 6px; color: var(--muted); border-radius: 6px; font-size: 13px; }
 .main-secondary-button:hover { background: var(--hover); color: var(--text); }
 
-/* genel calendar */
+/* general calendar */
 .global-calendar { max-width: 1120px; margin: 0 auto; padding: 36px 40px 80px; }
 .cal-top { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
 .cal-top h1 { font-size: 28px; margin: 0; font-weight: 700; }
@@ -963,7 +963,7 @@ body.focus-mode #peek { top: 0; }
 .connection-block .page-badge-name { text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; }
 .connection-ok { color: var(--muted); font-size: 12px; margin-left: 4px; }
 
-/* New ▾ bolunmus button, time makinesi */
+/* New ▾ split button, version history */
 .new-split { display: inline-flex; margin-left: 4px; }
 .new-split .new-main { border-top-right-radius: 0; border-bottom-right-radius: 0; margin: 0; }
 .new-split .new-ok { border-top-left-radius: 0; border-bottom-left-radius: 0; margin: 0; padding: 0 6px;
@@ -1016,7 +1016,7 @@ body.focus-mode #peek { top: 0; }
 .find-button.written { border: 1px solid var(--line); color: var(--text); white-space: nowrap; }
 .find-button.open-close { width: 22px; min-width: 22px; padding: 0; }
 
-/* search filtreleri */
+/* search filters */
 .search-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .search-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 12px;
   background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; white-space: nowrap; }
@@ -1049,7 +1049,7 @@ body.focus-mode #peek { top: 0; }
 .subitem-arrow.empty { display: inline-block; cursor: default; }
 .subitem-count { font-size: 11.5px; color: var(--muted); margin-left: 6px; flex: none; }
 .dbtable-row.secondary-row .row-title { font-weight: 400; }
-/* time cizelgesi bagimlilik oklari */
+/* timeline dependency arrows */
 .time { position: relative; }
 .time-arrows { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; color: var(--muted); overflow: visible; }
 .time-arrows path, .time-arrows line { pointer-events: stroke; }

@@ -203,7 +203,7 @@ export function openFind(page, { replaceValue: replaceMode = false } = {}) {
     });
     const row2 = h('div', { class: 'find-row change-row' }, newItem,
       h('button', { class: 'find-button written', text: 'Replace', onclick: () => change(false) }),
-      h('button', { class: 'find-button written', text: 'All change', onclick: () => change(true) }));
+      h('button', { class: 'find-button written', text: 'Replace all', onclick: () => change(true) }));
     const checkboxEl = h('div', { class: 'find-bar' },
       h('div', { class: 'find-row' },
         h('button', { class: 'find-button open-close', text: '›', title: 'Replace (Ctrl+H)', onclick: () => openReplace(!checkboxEl.classList.contains('change')) }),

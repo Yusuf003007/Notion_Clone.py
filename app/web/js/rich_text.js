@@ -288,7 +288,7 @@ export function onLastLine(rootNode) {
   return kk.bottom - k.bottom < parseFloat(getComputedStyle(rootNode).lineHeight || 24) * 0.8;
 }
 
-// kucuk TeX -> MathML
+// small TeX -> MathML
 
 const GREEK = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega'.split(' ');
 const GREEK_LOWER = 'αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ';

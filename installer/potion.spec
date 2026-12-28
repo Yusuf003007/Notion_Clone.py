@@ -1,22 +1,22 @@
-# PyInstaller tanimi. Windows'ta tek dosyalik Potion.exe, macOS'ta Potion.app uretir.
-# Run from the project root: python -m PyInstaller --noconfirm --clean paketleme/potion.spec
+# PyInstaller spec. Produces a single-file Potion.exe on Windows and Potion.app on macOS.
+# Run from the project root: python -m PyInstaller --noconfirm --clean installer/potion.spec
 import os
 import re
 import sys
 
-KOK = os.path.dirname(SPECPATH)
-APP = os.path.join(KOK, "app")
+ROOT = os.path.dirname(SPECPATH)
+APP = os.path.join(ROOT, "app")
 
 with open(os.path.join(APP, "__init__.py"), encoding="utf-8") as f:
-    SURUM = re.search(r'__version__ = "([^"]+)"', f.read()).group(1)
+    VERSION = re.search(r'__version__ = "([^"]+)"', f.read()).group(1)
 
-moduller = sorted(f"app.{ad[:-3]}" for ad in os.listdir(APP) if ad.endswith(".py") and ad != "__init__.py")
+modules = sorted(f"app.{name[:-3]}" for name in os.listdir(APP) if name.endswith(".py") and name != "__init__.py")
 
 a = Analysis(
-    [os.path.join(KOK, "start.py")],
-    pathex=[KOK],
+    [os.path.join(ROOT, "start.py")],
+    pathex=[ROOT],
     datas=[(os.path.join(APP, "web"), os.path.join("app", "web"))],
-    hiddenimports=moduller + ["waitress", "psutil"],
+    hiddenimports=modules + ["waitress", "psutil"],
 )
 pyz = PYZ(a.pure)
 
@@ -28,12 +28,12 @@ if sys.platform == "darwin":
         name="Potion.app",
         icon=os.path.join(SPECPATH, "potion.icns"),
         bundle_identifier="com.potion.desktop",
-        version=SURUM,
+        version=VERSION,
         info_plist={
             "CFBundleName": "Potion",
             "CFBundleDisplayName": "Potion",
-            "CFBundleShortVersionString": SURUM,
-            "CFBundleVersion": SURUM,
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
@@ -44,15 +44,15 @@ else:
     if sys.platform == "win32":
         from PyInstaller.utils.win32.versioninfo import (
             FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo)
-        dortlu = tuple(int(x) for x in (SURUM.split(".") + ["0", "0", "0"])[:4])
+        four_part = tuple(int(x) for x in (VERSION.split(".") + ["0", "0", "0"])[:4])
         info = VSVersionInfo(
-            ffi=FixedFileInfo(filevers=dortlu, prodvers=dortlu),
+            ffi=FixedFileInfo(filevers=four_part, prodvers=four_part),
             kids=[
                 StringFileInfo([StringTable("041F04B0", [
                     StringStruct("ProductName", "Potion"),
                     StringStruct("FileDescription", "Potion"),
-                    StringStruct("FileVersion", SURUM),
-                    StringStruct("ProductVersion", SURUM),
+                    StringStruct("FileVersion", VERSION),
+                    StringStruct("ProductVersion", VERSION),
                     StringStruct("InternalName", "Potion"),
                     StringStruct("OriginalFilename", "Potion.exe"),
                 ])]),

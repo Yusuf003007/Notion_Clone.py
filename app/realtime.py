@@ -39,9 +39,9 @@ class Hub:
         end = time.monotonic() + duration
         with self._condition:
             if last < 0:
-                return {"seq": self.seq, "olaylar": [], "reload": False}
+                return {"seq": self.seq, "events": [], "reload": False}
             if last > self.seq:
-                return {"seq": self.seq, "olaylar": [], "reload": True}
+                return {"seq": self.seq, "events": [], "reload": True}
             while self.seq == last:
                 remaining = end - time.monotonic()
                 if remaining <= 0:
@@ -49,7 +49,7 @@ class Hub:
                 self._condition.wait(remaining)
             new = [o for o in self._events if o["seq"] > last]
             escaped = bool(self._events) and self._events[0]["seq"] > last + 1
-            return {"seq": self.seq, "olaylar": new, "reload": escaped}
+            return {"seq": self.seq, "events": new, "reload": escaped}
 
     # Presence
     def presence_update(self, caller: str, info: dict) -> None:

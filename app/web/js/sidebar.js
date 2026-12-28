@@ -103,7 +103,7 @@ export class Edge {
     this.teamDropBind(specialSection.firstChild, null);
     scrolling.append(specialSection);
     if (own.sections.team) {
-      scrolling.append(this.section('Team fields', [
+      scrolling.append(this.section('Team areas', [
         ...teams.map(e => this.teamNode(e, v.tree.filter(d => d.team === e.id))),
         teams.length ? null : item('arti', 'Create team area', () => this.teamCreate(), null, 'muted-item'),
       ].filter(Boolean), () => this.teamCreate(), 'New team area'));
@@ -241,7 +241,7 @@ export class Edge {
   teamMenu(e, target) {
     menu(target, [
       { name: 'Rename', icon: '✎', click: async () => { const label = await ask('Team area name', e.name); if (label) await this.teamsWrite(this.teamList().map(x => x.id === e.id ? { ...x, name: label } : x)); } },
-      { name: 'Icon change', icon: '😀', click: async () => { const em = await pickEmoji(target, { kaldirilabilir: false }); if (em) await this.teamsWrite(this.teamList().map(x => x.id === e.id ? { ...x, icon: em } : x)); } },
+      { name: 'Change icon', icon: '😀', click: async () => { const em = await pickEmoji(target, { kaldirilabilir: false }); if (em) await this.teamsWrite(this.teamList().map(x => x.id === e.id ? { ...x, icon: em } : x)); } },
       { name: 'Add page', icon: '+', click: () => createPage(null, { team: e.id }) },
       { splitter: true },
       { name: 'Remove team area', icon: '🗑', danger: true, click: async () => {
@@ -264,8 +264,8 @@ export class Edge {
       h('span', { class: 'tree-name', text: d.title }),
       not ? h('span', { class: 'tree-note', text: not }) : null,
       h('span', { class: 'tree-tools' },
-        h('button', { class: 'tree-button', html: ICON.more, title: 'Delete, duplicate, again rename...', onclick: e => { e.stopPropagation(); this.nodeMenu(d, e.currentTarget); } }),
-        d.type === 'page' ? h('button', { class: 'tree-button', html: ICON.arti, title: 'Add inside page', onclick: e => { e.stopPropagation(); createPage(d.id); } }) : null));
+        h('button', { class: 'tree-button', html: ICON.more, title: 'Delete, duplicate, rename...', onclick: e => { e.stopPropagation(); this.nodeMenu(d, e.currentTarget); } }),
+        d.type === 'page' ? h('button', { class: 'tree-button', html: ICON.arti, title: 'Add a page inside', onclick: e => { e.stopPropagation(); createPage(d.id); } }) : null));
     // Ctrl+click or middle click: open in a new tab
     row.addEventListener('click', e => emit((e.ctrlKey || e.metaKey) ? 'tab-new' : 'go', d.id));
     row.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
@@ -333,7 +333,7 @@ export class Edge {
         emit('title', { id: d.id, text: label });
         this.upload();
       } },
-      { name: 'Icon change', icon: '😀', click: async () => {
+      { name: 'Change icon', icon: '😀', click: async () => {
         const em = await pickEmoji(target);
         if (em === undefined) return;
         await tx([op.set('block', d.id, ['format', 'page_icon'], em)]);
@@ -347,7 +347,7 @@ export class Edge {
       ...(this.data.tree.some(x => x.id === d.id) || B[d.id]?.parent_table !== 'space' ? [{ title: 'Move' },
         { name: 'Special', icon: '🔒', selected: !d.team && this.data.tree.some(x => x.id === d.id), click: () => this.pageTeam(d.id, null) },
         ...this.teamList().map(e => ({ name: e.name, icon: e.icon || '🏠', selected: d.team === e.id, click: () => this.pageTeam(d.id, e.id) }))] : []),
-      { name: 'Markdown download', icon: '⬇', click: () => download(`/api/export/${d.id}.md`) },
+      { name: 'Download Markdown', icon: '⬇', click: () => download(`/api/export/${d.id}.md`) },
       { splitter: true },
       { name: 'Move to trash', icon: '🗑', danger: true, click: () => pageDelete(d.id) },
     ]);
@@ -355,13 +355,13 @@ export class Edge {
 
   areaMenu(target) {
     menu(target, [
-      { name: 'Workspace the area again rename', icon: '✎', click: async () => {
+      { name: 'Rename workspace', icon: '✎', click: async () => {
         const label = await ask('Workspace area name', appState.space.name);
         if (!label) return;
         await tx([op.set('space', appState.spaceId, ['name'], label)]);
         this.upload();
       } },
-      { name: 'Icon change', icon: '😀', click: async () => {
+      { name: 'Change icon', icon: '😀', click: async () => {
         const em = await pickEmoji(target, { kaldirilabilir: false });
         if (!em) return;
         await tx([op.set('space', appState.spaceId, ['icon'], em)]);
@@ -539,7 +539,7 @@ export function openSearch() {
     chips.innerHTML = '';
     chips.append(
       chip(label(SEARCH_ORDER, F.order) + ' ▾', F.order !== 'alaka', el => menu(el, SEARCH_ORDER.map(([k, a]) => ({ name: a, selected: F.order === k, click: () => setField('order', k) }))), () => setField('order', 'alaka')),
-      chip('Only headings', F.title, () => setField('title', !F.title), () => setField('title', false)),
+      chip('Titles only', F.title, () => setField('title', !F.title), () => setField('title', false)),
       chip(F.who ? 'Created by: ' + ((people || []).find(k => k.id === F.who)?.name || '…') : 'Created by ▾', !!F.who, async el => {
         people ||= await request('/search/people');
         menu(el, people.length ? people.map(k => ({ name: k.name, selected: F.who === k.id, click: () => setField('who', F.who === k.id ? '' : k.id) })) : [{ name: 'No one', inactive: true }]);
@@ -885,7 +885,7 @@ function windowSetting() {
 
 function meetingSetting() {
   const checkboxEl = h('input', { type: 'checkbox', checked: localStorage.getItem('meeting-algila') !== '0' });
-  checkboxEl.addEventListener('change', () => { localStorage.setItem('meeting-algila', checkboxEl.checked ? '1' : '0'); startMeetingDetection(); notify(checkboxEl.checked ? 'Meeting detection open' : 'Meeting detection closed'); });
+  checkboxEl.addEventListener('change', () => { localStorage.setItem('meeting-algila', checkboxEl.checked ? '1' : '0'); startMeetingDetection(); notify(checkboxEl.checked ? 'Meeting detection on' : 'Meeting detection off'); });
   return h('label', { class: 'setting-key' }, checkboxEl, h('span', {},
     h('b', { text: 'Notify when a meeting starts' }),
     h('small', { class: 'muted', text: 'When Zoom, Teams, Meet (in browser), Discord, Slack... uses the microphone, a "Start taking notes" card appears at the bottom right. Only Windows privacy records and UDP sockets are read; no audio is recorded and nothing is sent outside.' })));
@@ -907,7 +907,7 @@ export function diagnosticsSection() {
       ['Data folder', d.data_folder],
       ['Window', d.desktop_window?.hwnd ? `pywebview ${d.pywebview} · ${d.desktop_window.dark ? 'dark' : 'light'} title · ${d.desktop_window.background === 'color' ? 'app color' : 'Mica'}` : 'browser mode'],
       ['Reopen after crash', d.yeniden_baslatma ? 'Enabled (RegisterApplicationRestart)' : 'Not enabled'],
-      ['Shared workspace', d.team?.open ? `Light · port ${d.team.port}` : 'Closed'],
+      ['Shared workspace', d.team?.open ? `On · port ${d.team.port}` : 'Off'],
     ].filter(Boolean);
     const warning = d.daily.filter(g => g.level === 'ERROR' || g.level === 'WARNING').length;
     const text = rows.map(([k, v]) => `${k}: ${v}`).join('\n') + '\n\n' + d.daily.map(g => `${new Date(g.time).toLocaleTimeString('en-US')} ${g.level} ${g.message}`).join('\n');
