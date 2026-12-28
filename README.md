@@ -4,7 +4,7 @@ Potion is a note, task, and database application. Pages are made of blocks, and 
 
 Potion is a project for the Python Programming course at Manisa Celal Bayar University.
 
-Version: 1.1.1
+Version: 1.1.2
 
 ## Features
 
@@ -27,8 +27,8 @@ Ready-made builds are on the Releases page of the GitHub repository.
 
 | System | File |
 |---|---|
-| Windows 10 and 11, 64-bit | `Potion-1.1.1-windows-x64.exe` |
-| macOS 11 and later, Apple Silicon | `Potion-1.1.1-macos-arm64.zip` |
+| Windows 10 and 11, 64-bit | `Potion-1.1.2-windows-x64.exe` |
+| macOS 11 and later, Apple Silicon | `Potion-1.1.2-macos-arm64.zip` |
 
 On Windows, run the exe file. Because the app is not signed, SmartScreen may show a warning. In that case, choose More info, then Run anyway. The window uses WebView2, which is included in Windows 11 and is installed on most Windows 10 computers.
 
@@ -79,8 +79,8 @@ PyInstaller builds only for the operating system it runs on. The Windows file is
 When a tag starting with `v` is pushed, the workflow in `.github/workflows/build.yml` builds for Windows and macOS, runs the smoke test on both, and uploads the files to the Releases page.
 
 ```
-git tag v1.1.1
-git push origin v1.1.1
+git tag v1.1.2
+git push origin v1.1.2
 ```
 
 The tag must match `__version__` in `app/__init__.py`. The workflow can also be started by hand from the Actions tab. In that case, the files are added to the workflow outputs instead of Releases.

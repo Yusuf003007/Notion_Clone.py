@@ -98,6 +98,7 @@ JSON_COLUMNS = {
 # SQL column renames for existing tables: (table, old column, new column)
 COLUMN_RENAMES = [
     ("transaction_log", "geri_alma", "undo_ops"),
+    ("transaction_log", "aciklama", "description"),
     ("page_view_log", "zaman", "time"),
     ("reminder_log", "anahtar", "keyword"),
 ]
@@ -151,10 +152,33 @@ def _columns(conn, table: str) -> set[str]:
 
 
 def _rename_columns(conn) -> None:
+    """Renames old SQL columns. Not guarded by a flag: versions 1.1.0 and 1.1.1 set the flags
+    without renaming transaction_log.aciklama, and nothing can be saved until it is renamed."""
+    pending = []
     for table, old, new in COLUMN_RENAMES:
         cols = _columns(conn, table)
         if old in cols and new not in cols:
+            pending.append((table, old, new))
+    if not pending:
+        return
+    _backup(conn)
+    with conn:
+        for table, old, new in pending:
             conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
+
+
+def _replace_old_search_index(conn) -> None:
+    """The text column of block_fts was called "metin" in 1.0.0. An FTS5 column cannot be renamed,
+    so the table is created again. It only holds a copy of the block text: removing fts_version
+    makes db.fts_repair fill it from the blocks at startup."""
+    from . import db
+    if "text" in _columns(conn, "block_fts"):
+        return
+    _backup(conn)
+    with conn:
+        conn.execute("DROP TABLE IF EXISTS block_fts")
+        conn.execute("DELETE FROM key_value_store WHERE key IN ('fts_version', 'fts_surumu')")
+    conn.executescript(db.SCHEMA)
 
 
 def _rewrite_json(conn) -> int:
@@ -470,6 +494,8 @@ def run(conn: sqlite3.Connection) -> bool:
     if not {"key_value_store", "transaction_log"} <= {
             r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}:
         return False
+    _rename_columns(conn)   # idempotent, runs on every startup
+    _replace_old_search_index(conn)   # idempotent, runs on every startup
     _ensure_meeting_fields(conn)   # idempotent, runs on every startup
     _task_priority_select(conn)   # own flag, so it runs even when the English-name flags are set
     done = {r[0] for r in conn.execute(
@@ -478,7 +504,6 @@ def run(conn: sqlite3.Connection) -> bool:
         return False
     _backup(conn)
     with conn:
-        _rename_columns(conn)
         _rename_kv_keys(conn)
         option_count = _rewrite_option_ids(conn)   # uses old property ids, so it runs first
         _rename_property_ids(conn)
