@@ -1887,9 +1887,15 @@ export class dataDb {
     for (let i = 0; i < 42; i++) {
       const dayOfMonth = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate() + i);
       const keyName = dateKey(dayOfMonth);
+      // New record on this day; the meeting notes database creates a full meeting note instead.
+      const createOnDay = () => {
+        const meetingHost = appState.space.settings?.meeting_db;
+        if (meetingHost && B[meetingHost]?.collection_id === this.ctx.newCollectionKey) emit('meeting-note', { dateText: keyName });
+        else this.newRow({ [tk]: keyName });
+      };
       const cellEl = h('div', { class: 'calendar-day' + (dayOfMonth.getMonth() !== monthValue ? ' other-month' : '') + (keyName === today ? ' today' : ''), dataset: { day: keyName } },
         h('div', { class: 'calendar-top-row' }, h('span', { class: 'day-num', text: dayOfMonth.getDate() }),
-          !this.locked && this.schemaObj[tk].type === 'date' ? h('button', { class: 'day-add', text: '+', onclick: () => this.newRow({ [tk]: keyName }) }) : null));
+          !this.locked && this.schemaObj[tk].type === 'date' ? h('button', { class: 'day-add', text: '+', onclick: createOnDay }) : null));
       for (const x of rows) {
         if (x.a <= keyName && keyName <= x.b) {
           const card = h('div', { class: 'calendar-card', draggable: String(!this.locked && this.schemaObj[tk].type === 'date') },
@@ -1905,7 +1911,8 @@ export class dataDb {
       cellEl.addEventListener('click', e => {
         // Clicking anywhere on a day (except a record card) creates a record on that day.
         if (e.target.closest('.calendar-card, .day-add')) return;
-        if (!this.locked && this.schemaObj[tk].type === 'date') this.newRow({ [tk]: keyName });
+        if (this.locked || this.schemaObj[tk].type !== 'date') return;
+        createOnDay();
       });
       cellEl.addEventListener('drop', e => {
         cellEl.classList.remove('over');
