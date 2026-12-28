@@ -2030,3 +2030,6 @@ html.dark #top-bar.pomodoro-bar { background: #1c1a22; }
 html.dark .pomo-card { background: #34294d; }
 html.dark .pomo-card.is-break { background: #26392f; }
 html.dark .pomo-dial::before { background: #2a2338; }
+
+/* welcome page key caps: dark theme colors (the caps were fixed white with theme ink text, unreadable in dark) */
+html.dark .welcome-combo kbd { background: #2e2b3d; color: #f0eefa; border-color: rgba(255, 255, 255, .18); }
