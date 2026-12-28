@@ -25,7 +25,11 @@ def _week_start(day: date) -> date:
 def _done_property_ids(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     """(collection_id, property short id) for every live collection that has a 'Done' checkbox."""
     found = []
-    for row in conn.execute("SELECT id, schema FROM collection WHERE alive = 1"):
+    # A database whose page is in the trash, or was deleted, is not part of the workspace progress.
+    query = ("SELECT c.id, c.schema FROM collection c"
+             " LEFT JOIN block h ON h.id = c.parent_id"
+             " WHERE c.alive = 1 AND (h.id IS NULL OR (h.alive = 1 AND h.moved_to_trash = 0))")
+    for row in conn.execute(query):
         try:
             schema = json.loads(row["schema"] or "{}")
         except (ValueError, TypeError):
