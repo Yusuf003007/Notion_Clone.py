@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import db, migrations  # noqa: E402
+from app import db, migrations, queries  # noqa: E402
 
 COLLECTION = "coll-tasks"
 PRIORITY = "pri1"
@@ -129,7 +129,7 @@ class PrioritySortTest(unittest.TestCase):
         self.assertEqual(self._order("ascending"), ["low", "medium", "high", None])
 
     def test_descending_follows_option_order(self):
-        self.assertEqual(self._order("descending"), [None, "high", "medium", "low"])
+        self.assertEqual(self._order("descending"), ["high", "medium", "low", None])
 
 
 class MultiSelectSortTest(unittest.TestCase):
@@ -146,3 +146,24 @@ class MultiSelectSortTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmptyLastSortTest(unittest.TestCase):
+    """Empty values stay at the end in both directions."""
+
+    SCHEMA = {"Priority": {"name": "Priority", "type": "select", "options": [
+        {"id": "low", "value": "Low"}, {"id": "medium", "value": "Medium"}, {"id": "high", "value": "High"}]}}
+
+    def _rows(self):
+        return [{"values": {"Priority": None}}, {"values": {"Priority": "high"}},
+                {"values": {"Priority": "low"}}, {"values": {"Priority": "medium"}}]
+
+    def _order(self, direction):
+        out = queries.sort_rows(self._rows(), [{"property": "Priority", "direction": direction}], self.SCHEMA)
+        return [r["values"]["Priority"] for r in out]
+
+    def test_ascending_empty_last(self):
+        self.assertEqual(self._order("ascending"), ["low", "medium", "high", None])
+
+    def test_descending_empty_last(self):
+        self.assertEqual(self._order("descending"), ["high", "medium", "low", None])
