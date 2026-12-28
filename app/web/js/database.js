@@ -2215,7 +2215,7 @@ export class dataDb {
             if ((e.operation === 'set' || e.operation === 'add') && SELECT_TYPES.has(type)) field.push(choice([['', 'Select...'], ...(schemaDef[e.property].options || []).map(x => [x.id, x.value])], e.value, v => { e.value = v; }));
             else if (e.operation === 'set' && type !== 'checkbox') field.push(enter(e.value, type === 'number' ? 'Number' : 'Text ({{today}}, {{record}})', v => { e.value = type === 'number' ? Number(v) : v; }));
           } else if (e.type === 'row') {
-            field = [choice([['', 'Select a database...'], ...colGroups.map(x => [x.id, (x.icon || '🗃') + ' ' + (x.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
+            field = [choice([['', 'Select a database...'], ...colGroups.map(x => [x.id, (x.icon || '🗃') + ' ' + (x.name || 'Untitled')])], e.collection_id, v => { e.collection_id = v; }),
               enter(e.title, 'Title ({{record}}, {{today}})', v => { e.title = v; })];
           } else field = [enter(e.text, 'Notification text ({{record}})', v => { e.text = v; })];
           return h('div', { class: 'automation-action' }, h('span', { class: 'muted small-text', text: `${j + 1}. ${ACTION[e.type]}` }), ...field,
@@ -2242,7 +2242,7 @@ export class dataDb {
         h('button', { class: 'button small', text: '+ New automation', onclick: () => { list.push({ id: shortId(), name: 'New automation', open: true, trigger: { type: 'added' }, actions: [{ type: 'notify', text: 'New record: {{record}}' }] }); draw(); } }),
         h('span', { class: 'gap' }),
         h('button', { class: 'button blue', text: 'Save', onclick: async () => {
-          await tx([op.set('collection', newCollectionKey, ['format', 'otomasyonlar'], list)]);
+          await tx([op.set('collection', newCollectionKey, ['format', 'automations'], list)]);
           this.v.collection.format = { ...(this.v.collection.format || {}), automations: list };
           notify(`Active automations: ${list.filter(x => x.open !== false).length}`);
           m.close();
