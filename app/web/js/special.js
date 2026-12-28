@@ -199,7 +199,7 @@ async function meetingDatabase() {
   await tx(ops);
   appState.space.settings = { ...settingsData, meeting_db: r.id, meeting_schema: { trh: dateProp, uyg: app, floorValue: floorNo, etk: tagProp } };
   emit('tree', null);
-  return { host: r.id, collection_id: newCollectionKey, sema: appState.space.settings.meeting_schema };
+  return { host: r.id, newCollectionKey, sema: appState.space.settings.meeting_schema };
 }
 
 export async function openMeetingNotes() {

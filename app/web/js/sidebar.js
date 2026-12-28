@@ -770,7 +770,7 @@ async function csvTransfer(label, text) {
   ops[2].args.schema = schemaDef;
   for (const s of data.slice(0, 2000)) {
     const rid = newId();
-    ops.push(op.set('block', rid, [], { type: 'page', properties: { title: s[0] ? [[s[0]]] : [] }, parent_id: r.id, parent_table: 'block', collection_id: d.newCollectionKey }));
+    ops.push(op.set('block', rid, [], { type: 'page', properties: { title: s[0] ? [[s[0]]] : [] }, parent_id: r.id, parent_table: 'block', collection_id: d.collection_id }));
     for (let i = 1; i < anahtarlar.length; i++) {
       if (s[i] === undefined || s[i] === '') continue;
       ops.push(op.set('block', rid, ['prop', anahtarlar[i]], schemaDef[anahtarlar[i]].type === 'number' ? Number(s[i].replace(',', '.')) : s[i]));

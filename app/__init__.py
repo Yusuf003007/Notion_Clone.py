@@ -1,2 +1,2 @@
 """Potion: a notes, tasks and database application. The backend is entirely Python."""
-__version__ = "1.1.3"
+__version__ = "1.1.4"
