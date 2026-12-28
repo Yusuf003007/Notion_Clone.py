@@ -2020,3 +2020,6 @@ html.dark .sa-root {
 
 .sa-root .sa-saved { margin-top: 18px; }
 .sa-root .sa-saved h4 { margin: 0 0 8px; }
+
+/* quick actions card: center its title and buttons vertically in the row */
+.habit-quick { display: flex; flex-direction: column; justify-content: center; gap: 14px; }
