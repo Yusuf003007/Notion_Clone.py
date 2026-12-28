@@ -74,6 +74,12 @@ class ProjectProgressTest(unittest.TestCase):
         p = self._progress("trash-coll")
         self.assertEqual((p["done"], p["total"]), (1, 1))
 
+    def test_database_on_trashed_page_is_not_counted(self):
+        self._collection("gone-coll", "gone-host")
+        self._row("gone-coll", "gone-host", done=True)
+        self.conn.execute("UPDATE block SET moved_to_trash = 1 WHERE id = ?", ("gone-host",))
+        self.assertNotIn("gone-coll", [p["id"] for p in ao._project_progress(self.conn)])
+
 
 if __name__ == "__main__":
     unittest.main()
