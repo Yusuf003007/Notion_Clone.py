@@ -80,6 +80,26 @@ class ProjectProgressTest(unittest.TestCase):
         self.conn.execute("UPDATE block SET moved_to_trash = 1 WHERE id = ?", ("gone-host",))
         self.assertNotIn("gone-coll", [p["id"] for p in ao._project_progress(self.conn)])
 
+    def test_database_inside_view_block_on_trashed_page_is_not_counted(self):
+        # Real layout: page -> collection_view block -> collection.
+        self.conn.execute(
+            "INSERT INTO block(id, space_id, type, collection_id, properties, content, format,"
+            " created_time, last_edited_time, created_by_id, last_edited_by_id, alive, parent_id, parent_table)"
+            " VALUES('nested-page', ?, 'page', NULL, '{}', '[]', '{}', 0, 0, 'u', 'u', 1, ?, 'space')",
+            (self.space, self.space))
+        self.conn.execute(
+            "INSERT INTO block(id, space_id, type, collection_id, properties, content, format,"
+            " created_time, last_edited_time, created_by_id, last_edited_by_id, alive, parent_id, parent_table)"
+            " VALUES('nested-view', ?, 'collection_view', 'nested-coll', '{}', '[]', '{}', 0, 0, 'u', 'u', 1,"
+            " 'nested-page', 'block')", (self.space,))
+        self.conn.execute(
+            "INSERT INTO collection(id, space_id, name, icon, schema, format, parent_id, parent_table,"
+            " alive, created_time, last_edited_time) VALUES('nested-coll', ?, 'Nested', '', ?, '{}',"
+            " 'nested-view', 'block', 1, 0, 0)", (self.space, json.dumps(SCHEMA)))
+        self._row("nested-coll", "nested-view", done=True)
+        self.assertIn("nested-coll", [p["id"] for p in ao._project_progress(self.conn)])
+        self.conn.execute("UPDATE block SET moved_to_trash = 1 WHERE id = 'nested-page'")
+        self.assertNotIn("nested-coll", [p["id"] for p in ao._project_progress(self.conn)])
 
 if __name__ == "__main__":
     unittest.main()
