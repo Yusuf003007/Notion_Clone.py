@@ -632,7 +632,7 @@ export async function trashBox(target) {
     for (const x of filtered) {
       list.append(h('div', { class: 'trash-row' },
         h('span', { class: 'sidebar-icon', text: x.icon || '📄' }),
-        h('div', { class: 'search-text' }, h('div', { text: x.title }), h('div', { class: 'muted small-text', text: 'Deleteinme: ' + timeDiff(x.trashedAt) })),
+        h('div', { class: 'search-text' }, h('div', { text: x.title }), h('div', { class: 'muted small-text', text: 'Deleted: ' + timeDiff(x.trashedAt) })),
         h('button', { class: 'small-button', text: '↺', title: 'Restore', onclick: async () => {
           await tx([op.set('block', x.id, ['moved_to_trash'], 0)]);
           if (B[x.id]) B[x.id].moved_to_trash = false;

@@ -211,7 +211,7 @@ export function openFind(page, { replaceValue: replaceMode = false } = {}) {
         choice('Aa', 'Match case', 'buyukKucuk'),
         choice('ab', 'Whole word', 'word'),
         h('button', { class: 'find-button', text: '↑', title: 'Previous (Shift+Enter)', onclick: () => go(-1) }),
-        h('button', { class: 'find-button', text: '↓', title: 'Sonraki (Enter)', onclick: () => go(1) }),
+        h('button', { class: 'find-button', text: '↓', title: 'Next (Enter)', onclick: () => go(1) }),
         h('button', { class: 'find-button', text: '✕', title: 'Close (Esc)', onclick: findClose })),
       row2);
     const openReplace = openIt => {

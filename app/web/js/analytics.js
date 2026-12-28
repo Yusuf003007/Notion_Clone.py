@@ -21,9 +21,9 @@ export async function pageAnalysis(id, title) {
         .map(([label, v]) => h('div', { class: 'analytics-card' }, h('div', { class: 'analytics-number', text: v }), h('div', { class: 'muted small-text', text: label })))),
     h('div', { class: 'analytics-title', text: 'Last 30 days' }), bars,
     h('div', { class: 'analytics-axis muted small-text' }, h('span', { text: d.daily[0]?.day.slice(5) }), h('span', { text: 'today' })),
-    h('div', { class: 'analytics-title', text: 'Edityenler' }),
+    h('div', { class: 'analytics-title', text: 'Editors' }),
     d.editors.length ? h('div', { class: 'analytics-list' }, ...d.editors.map(k => h('div', { class: 'analytics-row' },
-      h('span', { class: 'analytics-person', text: k.user }), h('span', { class: 'muted', text: `${k.count} operation · son ${timeDiff(k.last_time)}` })))) : h('div', { class: 'muted', text: 'No records' }),
+      h('span', { class: 'analytics-person', text: k.user }), h('span', { class: 'muted', text: `${k.count} operation · last ${timeDiff(k.last_time)}` })))) : h('div', { class: 'muted', text: 'No records' }),
     h('div', { class: 'muted small-text analytics-bottom', text: `Created by: ${d.created_by} · ${date(d.created)} · last edited ${date(d.last_edited)} · ${d.block_count} block` })),
   { width: 620 });
 }

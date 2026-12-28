@@ -74,7 +74,7 @@ const COMMANDS = [
   { db: 'chart', name: 'Graph view', icon: '📊', keyword: 'database chart chart' },
   { db: 'feed', name: 'Feed view', icon: '📰', keyword: 'database feed flow' },
   { db: 'form_editor', name: 'Form', icon: '📝', keyword: 'database form survey' },
-  { db: 'map', name: 'Harita view', icon: '🗺', keyword: 'database map map location' },
+  { db: 'map', name: 'Map view', icon: '🗺', keyword: 'database map map location' },
   { operation: 'linked_db', name: 'Linked database', icon: '↗', keyword: 'linked database view connection' },
   { dbPage: 'table', name: 'Full page database', icon: '🗃', keyword: 'database full page database page' },
   { title: 'Advanced' },
@@ -623,7 +623,7 @@ export class Page {
       canvas.addEventListener('pointercancel', finish);
       const selectable = (el, f) => { el.addEventListener('click', e => { e.stopPropagation(); f(); tool.querySelectorAll('.selected').forEach(x => x.classList.remove('selected')); el.classList.add('selected'); }); return el; };
       tool.append(
-        ...colors.map((r, i) => selectable(h('button', { class: 'drawing-color' + (i ? '' : ' selected'), title: 'Kalem', style: { background: r === 'currentColor' ? 'var(--text)' : r } }), () => { colorValue = r; eraser = false; })),
+        ...colors.map((r, i) => selectable(h('button', { class: 'drawing-color' + (i ? '' : ' selected'), title: 'Pen', style: { background: r === 'currentColor' ? 'var(--text)' : r } }), () => { colorValue = r; eraser = false; })),
         h('span', { class: 'drawing-separator' }),
         ...[[2, 'Thin'], [4, 'Medium'], [8, 'Bold']].map(([k, label]) => h('button', { class: 'drawing-thickness', title: label, onclick: e => { e.stopPropagation(); thickness = k; tool.querySelectorAll('.drawing-thickness').forEach(x => x.classList.toggle('active', x === e.currentTarget)); } }, h('span', { style: { height: k + 'px' } }))),
         h('span', { class: 'drawing-separator' }),
@@ -785,7 +785,7 @@ export class Page {
       const c = h('div', { class: 'children', dataset: { parent: id } });
       if ((t === 'toggle' || f.toggleable) && !toggleOpen(id)) c.hidden = true;
       if (t === 'transclusion_container' && !live(b.content).length && !this.locked) {
-        c.append(h('div', { class: 'toggle-empty', text: 'Empty synced block. Yazmak for click.', onclick: () => this.insideAdd(id) }));
+        c.append(h('div', { class: 'toggle-empty', text: 'Empty synced block. Click to write.', onclick: () => this.insideAdd(id) }));
       }
       this.fillChildren(c, id, depth + 1);
       if ((t === 'toggle' || (f.toggleable && toggleOpen(id))) && !live(b.content).length && !this.locked) {
@@ -813,7 +813,7 @@ export class Page {
     return h('div', { class: 'code-holder' },
       h('div', { class: 'code-top', contenteditable: 'false' }, selection,
         h('button', { class: 'small-button', text: 'Copy', onclick: () => copyToClipboard(rtText(B[b.id].properties?.title)) }),
-        h('button', { class: 'small-button', text: f.code_wrap === false ? 'Sar' : 'Wrap', onclick: () => this.formatWrite('code_wrap', f.code_wrap === false, b.id) })),
+        h('button', { class: 'small-button', text: f.code_wrap === false ? 'Wrap' : 'Unwrap', onclick: () => this.formatWrite('code_wrap', f.code_wrap === false, b.id) })),
       pre);
   }
 
@@ -1677,7 +1677,7 @@ export class Page {
   tabMenu(tabId, pid, target) {
     menu(target, [
       { name: 'Rename', icon: '✎', click: () => this.tabRename(pid) },
-      { name: 'Sola move', icon: '←', click: async () => { const l = live(B[tabId].content); const i = l.indexOf(pid); if (i > 0) { await tx(moveOps(pid, tabId, 'block', { before: l[i - 1] })); this.refreshBlock(tabId); } } },
+      { name: 'Move left', icon: '←', click: async () => { const l = live(B[tabId].content); const i = l.indexOf(pid); if (i > 0) { await tx(moveOps(pid, tabId, 'block', { before: l[i - 1] })); this.refreshBlock(tabId); } } },
       { name: 'Delete tab', icon: '🗑', danger: true, inactive: live(B[tabId].content).length < 2, click: async () => { if (live(B[tabId].content).length < 2) return; await tx(deleteBlockOps(pid)); this.refreshBlock(tabId); } },
     ]);
   }
@@ -1687,7 +1687,7 @@ export class Page {
     const a = b.format?.button || {};
     return h('div', { class: 'button-holder', contenteditable: 'false' },
       h('button', { class: 'button-block', onclick: () => this.buttonRun(b.id) }, h('span', { text: a.icon || '⏺' }), h('span', { text: a.name || 'Button' })),
-      !this.locked ? h('button', { class: 'small-button button-setting', text: '⚙', title: 'Butonu edit', onclick: () => this.buttonSetFn(b.id) }) : null,
+      !this.locked ? h('button', { class: 'small-button button-setting', text: '⚙', title: 'Edit button', onclick: () => this.buttonSetFn(b.id) }) : null,
       a.actions?.length ? null : h('span', { class: 'muted small-text', text: 'No actions defined' }));
   }
 
@@ -1712,7 +1712,7 @@ export class Page {
         } else if (e.type === 'row' && e.newCollectionKey) {
           const cols = await request('/collections');
           const columnRef = cols.find(c => c.id === e.newCollectionKey);
-          if (!columnRef) { notify('Butonun database not found', 'error'); continue; }
+          if (!columnRef) { notify('The button\'s database was not found', 'error'); continue; }
           const rid = newId();
           await tx([op.set('block', rid, [], { type: 'page', properties: { title: [[variable(e.title) || 'New record']] }, parent_id: columnRef.parent_id, parent_table: 'block', collection_id: columnRef.id })]);
           this.databases.forEach(v => v.block?.collection_id === columnRef.id && v.refresh());
@@ -1775,7 +1775,7 @@ export class Page {
     const md = modal(h('div', { class: 'question button-setting-holder' },
       h('h3', { text: 'Button' }),
       h('div', { class: 'row' }, icon, label),
-      h('div', { class: 'menu-title', text: 'Eylemler (in order works)' }), list,
+      h('div', { class: 'menu-title', text: 'Actions (run in order)' }), list,
       h('button', { class: 'button small', text: '+ Add action', onclick: () => { a.actions.push({ type: 'add', placeInfo: 'alt' }); draw(); } }),
       h('label', { class: 'small-text row' }, confirm, 'Ask for confirmation before running'),
       h('p', { class: 'muted small-text', text: 'Variables: {{today}} {{date}} {{time}}' }),
@@ -1859,8 +1859,8 @@ export class Page {
         d('<i>i</i>', 'Italic (Ctrl+I)', () => this.formatApply(this.toolText, ['i'])),
         d('<u>U</u>', 'Underline (Ctrl+U)', () => this.formatApply(this.toolText, ['_'])),
         d('<s>S</s>', 'Strikethrough (Ctrl+Shift+S)', () => this.formatApply(this.toolText, ['s'])),
-        d('&lt;/&gt;', 'Kod (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
-        d('√x', 'Denklem', () => this.makeSelectionEquation(this.toolText)),
+        d('&lt;/&gt;', 'Code (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
+        d('√x', 'Equation', () => this.makeSelectionEquation(this.toolText)),
         d('🔗', 'Link (Ctrl+Shift+K)', () => this.linkAdd(this.toolText)),
         d('A ▾', 'Color', el => this.colorMenusu(el, selectionRange(this.toolText))),
         h('span', { class: 'tool-separator' }),
@@ -1877,7 +1877,7 @@ export class Page {
 
   colorMenusu(el, selection) {
     const m = this.toolText;
-    const items = [{ title: 'Text rengi' },
+    const items = [{ title: 'Text color' },
       ...COLORS.map(([k, label]) => ({ name: label, ikonHtml: `<span class="color-sample color-${k}">A</span>`, icon: 'A', click: () => this.formatUygula2(m, ['h', k], selection) })),
       { title: 'Background' },
       ...COLORS.filter(([k]) => k !== 'default').map(([k, label]) => ({ name: label + ' background', ikonHtml: `<span class="color-sample color-${k}_background">A</span>`, icon: 'A', click: () => this.formatUygula2(m, ['h', k + '_background'], selection) }))];
@@ -2133,9 +2133,9 @@ export class Page {
       ['Next week at 09:00 reminder', dayOfMonth(7), '09:00'],
     ].filter(([label], i) => ruleQuery ? true : (!q ? i === 2 : containsText(label, q)));
     const items = [
-      ...(people.length ? [{ title: 'Personler' }] : []),
-      ...people.map(k => ({ name: k.name, icon: '👤', description: k.ben ? 'Siz' : '', click: () => this.mentionAdd(['‣', [['u', k.id]]], follow) })),
-      { title: 'Pagelar' },
+      ...(people.length ? [{ title: 'People' }] : []),
+      ...people.map(k => ({ name: k.name, icon: '👤', description: k.ben ? 'You' : '', click: () => this.mentionAdd(['‣', [['u', k.id]]], follow) })),
+      { title: 'Pages' },
       ...pages.map(s => ({ name: s.title, icon: s.icon || '📄', click: () => this.mentionAdd(['‣', [['p', s.id]]], follow) })),
       ...(pages.length ? [] : [{ name: 'No matching page', icon: '·', inactive: true }]),
       { title: 'Date and reminder' },
@@ -2183,7 +2183,7 @@ export class Page {
       takePending('t:' + b.id);
       tx([op.set('block', b.id, ['properties', 'title'], rt)]);
       textWrite(m, rt);
-      if (newItem.reminder) notify('⏰ Reminder kuruldu: ' + writeDate(newItem.start_date) + ' ' + (newItem.start_time || '09:00'));
+      if (newItem.reminder) notify('⏰ Reminder set: ' + writeDate(newItem.start_date) + ' ' + (newItem.start_time || '09:00'));
     } });
   }
 
@@ -2275,7 +2275,7 @@ export class Page {
     };
     field.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); save(); } });
     const p = popover(target, h('div', { class: 'equation-layout' }, field, preview,
-      h('div', { class: 'row' }, h('small', { class: 'muted', text: 'Desteklenen: \\frac \\sqrt ^ _ \\sum \\int, Yunan harfleri' }),
+      h('div', { class: 'row' }, h('small', { class: 'muted', text: 'Supported: \\frac \\sqrt ^ _ \\sum \\int, Greek letters' }),
         h('button', { class: 'button blue', text: 'OK', onclick: save }))), { width: 420 });
     setTimeout(() => field.focus(), 0);
   }

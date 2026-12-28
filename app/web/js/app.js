@@ -127,7 +127,7 @@ function topBar() {
   for (const y of v.breadcrumb) urlPath.append(h('a', { class: 'path-item', text: y.title, onclick: e => (e.ctrlKey || e.metaKey) ? newTab(y.id) : go(y.id) }), h('span', { class: 'path-separator', text: '/' }));
   urlPath.append(h('span', { class: 'path-item active', id: 'path-title' }, (b.format?.page_icon ? b.format.page_icon + ' ' : '') + (titleText(b) || 'Untitled')));
   urlPath.append(privacyBadge(v, b));
-  if (b.format?.block_locked) urlPath.append(h('span', { class: 'badge', text: '🔒 Kilitli' }));
+  if (b.format?.block_locked) urlPath.append(h('span', { class: 'badge', text: '🔒 Locked' }));
   if (b.is_template) urlPath.append(h('span', { class: 'badge', text: '📋 Template' }));
   headerBar.append(...[
     urlPath,
@@ -150,7 +150,7 @@ function privacyBadge(v, b) {
   const shared = !!edge.data?.team?.open;
   const badge = h('button', { class: 'privacy-badge', title: team ? `In team space ${team.name}` : shared ? 'Shared on the local network' : 'Only in your workspace',
     onclick: e => menu(e.currentTarget, [
-      { title: 'Page yeri' },
+      { title: 'Page location' },
       { name: 'Special', icon: '🔒', selected: !team, inactive: !rootButton, click: () => edge.pageTeam(rootId, null) },
       ...teams.map(x => ({ name: x.name, icon: x.icon || '🏠', selected: team?.id === x.id, inactive: !rootButton, click: () => edge.pageTeam(rootId, x.id) })),
       { name: 'New team area...', icon: '+', click: () => edge.teamCreate() },
@@ -203,7 +203,7 @@ event.addEventListener('live-changed', async e => {
   }
   await main.liveUpdate(o);
   if (peekId) await preview.liveUpdate(o);
-  if (o.who && o.pages.includes(main.rootId)) { const d = $('#edited'); if (d) d.textContent = `${o.who} edited · az before`; }
+  if (o.who && o.pages.includes(main.rootId)) { const d = $('#edited'); if (d) d.textContent = `${o.who} edited · just now`; }
   presenceDraw();
 });
 startLive();
@@ -418,7 +418,7 @@ async function undo() {
 
 async function redo() {
   await sendAll();
-  try { await request('/redo', { method: 'POST' }); notify('Redondi'); }
+  try { await request('/redo', { method: 'POST' }); notify('Redone'); }
   catch (e) { notify(e.message, 'error'); return; }
   await refreshAll();
 }
@@ -442,7 +442,7 @@ function focusMode() {
   const updateRow = () => { text.textContent = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`; };
   buttonEl.addEventListener('click', () => {
     running = !running;
-    buttonEl.textContent = running ? '⏸ Duraklat' : '▶ Continue';
+    buttonEl.textContent = running ? '⏸ Pause' : '▶ Continue';
     clearInterval(focusTimer);
     if (running) focusTimer = setInterval(() => {
       remaining--;

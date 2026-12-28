@@ -188,7 +188,7 @@ class _Parser:
             self.advance()
             type_name, ad = self.advance()
             if type_name != "name":
-                raise FormulaError("'.' afterwards fonksiyon name was expected")
+                raise FormulaError("a function name was expected after '.'")
             a = ("f", ad, [a] + (self.parse_args() if self.is_operator("(") else []))
         return a
 
@@ -220,7 +220,7 @@ def parse_formula(source: str):
     p = _Parser(_extract_tokens(source))
     tree = p.expression()
     if p.peek()[0] != "end":
-        raise FormulaError(f"ifade sonunda artik var: {p.peek()[1]!r}")
+        raise FormulaError(f"unexpected text after the expression: {p.peek()[1]!r}")
     return tree
 
 
@@ -470,7 +470,7 @@ class _Interpreter:
             if ad in _LAZY:
                 return self.lazy_call(ad, arg_list, env_scope)
             return self.function(ad, [self.run(x, env_scope) for x in arg_list])
-        raise FormulaError("bozuk ifade")
+        raise FormulaError("Invalid expression")
 
     def binary_op(self, operator, a, b):
         if operator == "+":
@@ -519,7 +519,7 @@ class _Interpreter:
             return self.run(arg_list[-1], new)
         # list + lambda: map(list, expr); current and index are used in the expression
         if len(arg_list) not in (1, 2):
-            raise FormulaError(f"{ad}(list, ifade)")
+            raise FormulaError(f"{ad}(list, expression)")
         list = _list(c(0))
         if ad == "sort":
             if len(arg_list) == 1:
@@ -528,7 +528,7 @@ class _Interpreter:
             order = sorted(range(len(list)), key=functools.cmp_to_key(lambda i, j: _compare(key_list[i], key_list[j])))
             return [list[i] for i in order]
         if len(arg_list) != 2:
-            raise FormulaError(f"{ad}(list, ifade)")
+            raise FormulaError(f"{ad}(list, expression)")
         f = lambda i, x: self.run(arg_list[1], {**env_scope, "current": x, "index": float(i)})
         if ad == "map": return [f(i, x) for i, x in enumerate(list)]
         if ad == "filter": return [x for i, x in enumerate(list) if _true(f(i, x))]
@@ -641,7 +641,7 @@ def _date_end(d):
 
 def _parse_date(s):
     t = resolve_date(_text(s))
-    if t is None: raise FormulaError(f"date okunamadi: {_text(s)!r}")
+    if t is None: raise FormulaError(f"could not read date: {_text(s)!r}")
     return t
 
 
@@ -653,7 +653,7 @@ def _divide(a, b):
 def _log(f):
     def g(x):
         v = _number(x)
-        if v <= 0: raise FormulaError("logaritma pozitif number ister")
+        if v <= 0: raise FormulaError("Logarithm requires a positive number")
         return f(v)
     return g
 

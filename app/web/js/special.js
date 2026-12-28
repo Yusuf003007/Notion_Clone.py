@@ -280,7 +280,7 @@ export const SHORTCUTS = [
   ['/', 'Block menu'], ['@ ya da [[', 'Mention a page'], ['Ctrl+B / I / U / E', 'Bold / italic / underline / code'],
   ['Ctrl+D', 'Block duplicate'], ['Tab / Shift+Tab', 'Indent'], ['Ctrl+Shift+↑↓', 'Block move'], ['Ctrl+Alt+0..9', 'Change block type'],
   ['Esc', 'Select block'], ['Ctrl+Enter', 'Check to-do / open toggle']];
-const MARKDOWN = [['#  ##  ###  ####', 'Title 1-4'], ['- * +', 'Madde checked list'], ['1.', 'Numbered list'], ['[]', 'To-do'],
+const MARKDOWN = [['#  ##  ###  ####', 'Title 1-4'], ['- * +', 'Bulleted list'], ['1.', 'Numbered list'], ['[]', 'To-do'],
   ['>', 'Dropdown list'], ['"', 'Quote'], ['```', 'Code block'], ['---', 'Divider'], ['**text**', 'Bold'], ['*text*', 'Italic'], ['`text`', 'Inline code'], ['~~text~~', 'Strikethrough']];
 
 function tableModal(title, rows) {
