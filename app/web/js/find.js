@@ -147,13 +147,13 @@ function apply(changes) {
   if (!ops.length) return;
   tx(ops);
   const holder = appState.page.shell, scroll = holder.scrollTop;
-  appState.page.ciz();
+  appState.page.drawAll();
   holder.scrollTop = scroll;
 }
 
 function change(all) {
   if (appState.page.locked) { notify('Page locked', 'error'); return; }
-  const q = appState.input.value, newItem = appState.new.value;
+  const q = appState.input.value, newItem = appState.newItem.value;
   if (!q) return;
   const changes = [];
   let totalCount = 0;
