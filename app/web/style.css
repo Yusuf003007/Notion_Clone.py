@@ -2023,3 +2023,10 @@ html.dark .sa-root {
 
 /* quick actions card: center its title and buttons vertically in the row */
 .habit-quick { display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+
+/* pomodoro: dark theme colors (the page used fixed light pastels, so text vanished) */
+html.dark .pomodoro-page { background: #1c1a22; }
+html.dark #top-bar.pomodoro-bar { background: #1c1a22; }
+html.dark .pomo-card { background: #34294d; }
+html.dark .pomo-card.is-break { background: #26392f; }
+html.dark .pomo-dial::before { background: #2a2338; }
