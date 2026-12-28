@@ -22,14 +22,29 @@ def _week_start(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def _trashed_collections(conn: sqlite3.Connection) -> set[str]:
+    """Ids of collections that sit under a trashed or deleted block, at any depth.
+    A database is usually inside a view block, which is inside its page, so only checking
+    the direct parent is not enough."""
+    rows = conn.execute(
+        "WITH RECURSIVE up(start_id, id, alive, moved, parent_id, depth) AS ("
+        " SELECT c.id, b.id, b.alive, b.moved_to_trash, b.parent_id, 0 FROM collection c"
+        " JOIN block b ON b.id = c.parent_id WHERE c.alive = 1"
+        " UNION ALL"
+        " SELECT up.start_id, b.id, b.alive, b.moved_to_trash, b.parent_id, up.depth + 1"
+        " FROM up JOIN block b ON b.id = up.parent_id WHERE up.depth < 50)"
+        " SELECT DISTINCT start_id FROM up WHERE alive = 0 OR moved = 1").fetchall()
+    return {row[0] for row in rows}
+
+
 def _done_property_ids(conn: sqlite3.Connection) -> list[tuple[str, str]]:
-    """(collection_id, property short id) for every live collection that has a 'Done' checkbox."""
+    """(collection_id, property short id) for every live collection that has a 'Done' checkbox
+    and is not inside the trash."""
+    trashed = _trashed_collections(conn)
     found = []
-    # A database whose page is in the trash, or was deleted, is not part of the workspace progress.
-    query = ("SELECT c.id, c.schema FROM collection c"
-             " LEFT JOIN block h ON h.id = c.parent_id"
-             " WHERE c.alive = 1 AND (h.id IS NULL OR (h.alive = 1 AND h.moved_to_trash = 0))")
-    for row in conn.execute(query):
+    for row in conn.execute("SELECT id, schema FROM collection WHERE alive = 1"):
+        if row["id"] in trashed:
+            continue
         try:
             schema = json.loads(row["schema"] or "{}")
         except (ValueError, TypeError):
