@@ -863,8 +863,9 @@ export class dataDb {
   }
 
   rows() {
-    const q = this.search.trim().toLocaleLowerCase('tr');
-    return this.v.gruplar.map(g => ({ ...g, rows: q ? g.rows.filter(s => containsText((s.title || ''), q)) : g.rows }));
+    // Every word typed must appear in the title, in any order: "meeting 14" matches "Meeting · 14 December".
+    const terms = this.search.trim().toLocaleLowerCase('tr').split(/\s+/).filter(Boolean);
+    return this.v.gruplar.map(g => ({ ...g, rows: terms.length ? g.rows.filter(s => terms.every(t => containsText((s.title || ''), t))) : g.rows }));
   }
   flatRows() {
     const seen = new Set();
