@@ -1089,6 +1089,8 @@ export class Page {
       this.fillChildren(holder, parentId, 0);
       const suggestion = this.shell.querySelector('.empty-hint, .empty-suggestion');
       if (suggestion && live(this.root.content).length) suggestion.remove();
+      // Lets the app re-apply page layouts (meeting note cards) that the rebuilt list just removed.
+      emit('blocks-refilled', { page: this });
       return;
     }
     const b = B[parentId];

@@ -390,12 +390,23 @@ event.addEventListener('page-drawn', e => {
   const isWelcome = isWelcomePage(root);
   pageEl?.classList.toggle('welcome-page', isWelcome);
   if (isWelcome && pageEl) layoutWelcomePage(pageEl);
-  if (isMeetingNote && pageEl) {
-    layoutMeetingNote(pageEl, {
-      pageId: root.id,
-      onAddDecision: () => addDecision(root.id, root.collection_id).catch(err => notify(err.message, 'error')),
-    });
-  }
+  if (isMeetingNote && pageEl) applyMeetingLayout(pageEl, root);
+});
+
+// Card layout for a meeting note. Also re-applied when the editor rebuilds the block list (Enter, delete),
+// because that rebuild removes the cards and the page is not drawn again.
+function applyMeetingLayout(pageEl, root) {
+  layoutMeetingNote(pageEl, {
+    pageId: root.id,
+    onAddDecision: () => addDecision(root.id, root.collection_id).catch(err => notify(err.message, 'error')),
+  });
+}
+
+event.addEventListener('blocks-refilled', e => {
+  const root = e.detail.page?.root;
+  const pageEl = e.detail.page?.shell?.querySelector('.page');
+  const isMeetingNote = !!root && root.format?.page_icon === '🎙' && !!root.collection_id;
+  if (isMeetingNote && pageEl) applyMeetingLayout(pageEl, root);
 });
 
 async function refreshAll() {
