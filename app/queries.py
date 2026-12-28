@@ -196,7 +196,13 @@ def sort_rows(rows: list[dict], sort: list[dict] | None, table_schema: dict | No
             key_of = lambda s, p=property: _key(s.get("values", {}).get(p))
         else:
             key_of = lambda s, p=property, r=ranks: _rank_key(s.get("values", {}).get(p), r)
-        result.sort(key=key_of, reverse=reversed_value)
+        # Empty values always go last, in both directions: they are set aside before the
+        # descending sort, because reverse=True would otherwise move them to the front.
+        raw = lambda s, p=property: s.get("values", {}).get(p)
+        filled = [s for s in result if not _is_empty(raw(s))]
+        empty = [s for s in result if _is_empty(raw(s))]
+        filled.sort(key=key_of, reverse=reversed_value)
+        result = filled + empty
     return result
 
 
