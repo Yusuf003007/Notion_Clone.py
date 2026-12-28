@@ -242,7 +242,7 @@ def undo(conn: sqlite3.Connection, user_id: str | None = None) -> dict:
         " WHERE is_undo = 0 AND undo_ops IS NOT NULL"
         " AND id NOT IN (SELECT description FROM transaction_log WHERE is_undo = 1"
         "                AND description IS NOT NULL)"
-        " ORDER BY timestamp DESC LIMIT 1"
+        " ORDER BY timestamp DESC, rowid DESC LIMIT 1"
     ).fetchone()
     if row is None:
         raise OperationError("No operation available to undo")
@@ -378,7 +378,7 @@ def redo(conn: sqlite3.Connection, user_id: str | None = None) -> dict:
     the redo stack is considered cleared (standard editor behavior)."""
     rows = conn.execute(
         "SELECT id, is_undo, description, undo_ops FROM transaction_log"
-        " ORDER BY timestamp DESC LIMIT 400").fetchall()
+        " ORDER BY timestamp DESC, rowid DESC LIMIT 400").fetchall()
     duplicated = {r["description"][len("redo:"):] for r in rows
                   if r["description"] and r["description"].startswith("redo:")}
     for r in rows:
