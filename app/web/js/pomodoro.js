@@ -1,7 +1,7 @@
 // Pomodoro page: 25 minutes of focus, 5 minutes of break. The timer runs on timestamps, so it stays
 // correct when the tab is in the background. The timer keeps running when the user leaves the page;
 // reopening it shows the current state. Finished sessions are counted per day in localStorage.
-import { h } from './ui.js';
+import { h, notify } from './ui.js';
 
 const MODES = {
   focus: { label: 'Focus', minutes: 25 },
@@ -53,9 +53,17 @@ function remaining() {
 
 // Short two-tone chime made with WebAudio. It needs a user gesture first, which Start provides.
 let audio = null;
-function chime() {
+// Browsers keep audio silent until the user clicks, so Start creates and unlocks the context.
+function unlockAudio() {
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch { /* no audio support */ }
+}
+
+function chime() {
+  try {
+    unlockAudio();
     [0, 0.25, 0.5].forEach((offset, i) => {
       const osc = audio.createOscillator();
       const gain = audio.createGain();
@@ -74,6 +82,7 @@ function notifyDone(finishedMode) {
   const title = finishedMode === 'focus' ? 'Focus session finished' : 'Break is over';
   const body = finishedMode === 'focus' ? 'Time for a 5 minute break.' : 'Ready for the next focus session.';
   chime();
+  notify(`${title}. ${body}`, 'success', 6000);
   if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
   document.title = `${title} · Potion`;
 }
@@ -89,7 +98,7 @@ function switchMode(mode) {
 function start() {
   if (timer.endAt) return;
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
-  chime(); // unlocks audio for the later alarm
+  unlockAudio(); // a click unlocks sound for the alarm at the end
   timer.endAt = Date.now() + timer.remainingMs;
   saveState();
   ensureTicking();
