@@ -5,6 +5,6 @@ cd "$(dirname "$0")"
 echo "[1/2] Cleaning the previous build..."
 rm -rf build dist
 echo "[2/2] Running PyInstaller..."
-python3 -m PyInstaller --noconfirm --clean paketleme/potion.spec
+python3 -m PyInstaller --noconfirm --clean installer/potion.spec
 echo
 if [ -d dist/Potion.app ]; then echo "Ready: dist/Potion.app"; else echo "Ready: dist/Potion"; fi

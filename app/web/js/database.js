@@ -41,7 +41,7 @@ export function dbCreateOps(hostId, type = 'table', label = 'Untitled database')
   schemaDef[tagProp] = { name: 'Tags', type: 'multi_select', options: [] };
   const query2 = type === 'board' ? { group_by: { property: statusKey } } : {};
   const format = type === 'calendar' ? { calendar_by: dateProp } : type === 'timeline' ? { timeline_by: dateProp } : type === 'map' ? { map_by: knm } : type === 'chart' ? { chart: { type: 'bar', x: tagProp, y: 'count' } }
-    : type === 'dashboard' ? { dashboard: { modules: [{ id: shortId(), type: 'number', title: 'Total records', settings: { agg: 'count' } }, { id: shortId(), type: 'chart', title: 'Etiketlere according to', settings: { type: 'donut', x: tagProp, y: 'count' } }, { id: shortId(), type: 'list', title: 'Recently added', settings: { limit: 5 }, width: 2 }] } } : {};
+    : type === 'dashboard' ? { dashboard: { modules: [{ id: shortId(), type: 'number', title: 'Total records', settings: { agg: 'count' } }, { id: shortId(), type: 'chart', title: 'By tag', settings: { type: 'donut', x: tagProp, y: 'count' } }, { id: shortId(), type: 'list', title: 'Recently added', settings: { limit: 5 }, width: 2 }] } } : {};
   const name2 = VIEW_TYPES.find(g => g[0] === type)[1];
   const ops = [
     op.set('collection', newCollectionKey, [], { name: label, schema: schemaDef, parent_id: hostId, parent_table: 'block' }),
@@ -269,9 +269,9 @@ const fillVariables = m => String(m ?? '').replaceAll('{{today}}', dateKey(new D
 function propertyButton(definition, row) {
   const b = definition.button || {};
   return h('button', {
-    class: 'property-button', title: b.actions?.length ? `${b.actions.length} action` : 'No actions yet. Choose "Set button" from the column header',
+    class: 'property-button', title: b.actions?.length ? `${b.actions.length} action${b.actions.length === 1 ? '' : 's'}` : 'No actions yet. Choose "Set button" from the column header',
     onclick: e => { e.stopPropagation(); runPropertyButton(definition, row, e.currentTarget); },
-  }, h('span', { text: b.icon || '⏺' }), h('span', { text: b.name || definition.name || 'Buton' }));
+  }, h('span', { text: b.icon || '⏺' }), h('span', { text: b.name || definition.name || 'Button' }));
 }
 
 async function runPropertyButton(definition, row, el) {
@@ -301,7 +301,7 @@ async function runPropertyButton(definition, row, el) {
         ops.push(op.set('block', row.id, ['format', 'page_icon'], e.icon || null));
       } else if (e.type === 'row' && e.newCollectionKey) {
         const columnRef = (await request('/collections')).find(k => k.id === e.newCollectionKey);
-        if (!columnRef) { notify('Hedef database not found', 'error'); continue; }
+        if (!columnRef) { notify('Target database not found', 'error'); continue; }
         const rid = newId();
         ops.push(op.set('block', rid, [], { type: 'page', properties: { title: [[fillVariables(e.title || row.title || 'New')]] }, parent_id: columnRef.parent_id, parent_table: 'block', collection_id: e.newCollectionKey }));
         if (e.ac) openIt = rid;
@@ -324,18 +324,18 @@ const BUTTON_ACTIONS = {
   checkbox: [['set:true', 'Check'], ['set:false', 'Uncheck'], ['change', 'Toggle']],
   date: [['today', 'Set to today'], ['clear', 'Clear']],
   number: [['set', 'Set to this value'], ['artir', 'Increase by this amount'], ['clear', 'Clear']],
-  person: [['ben', 'Beni ancestor'], ['clear', 'Clear']],
+  person: [['ben', 'Assign me'], ['clear', 'Clear']],
   verification: [['verify', 'Verify (no expiry)'], ['clear', 'Remove verification']],
   multi_select: [['add', 'Add tag'], ['clear', 'Clear']],
   select: [['set', 'Set to this option'], ['clear', 'Clear']],
   status: [['set', 'Set to this status']],
 };
-const BUTTON_ACTION_NAMES = { update: 'Update this record property', row: 'Add record to another database', ac: 'Open page or link', icon: 'Change record icon', notify: 'Show notification' };
+const BUTTON_ACTION_NAMES = { update: 'Update a property of this record', row: 'Add record to another database', open: 'Open page or link', icon: 'Change record icon', notify: 'Show notification' };
 const firstOperation = t => (BUTTON_ACTIONS[t] || [['set']])[0][0].split(':')[0];
 
 function setPropertyButton(ctx, short) {
   const definition = ctx.sema[short];
-  const cfg = JSON.parse(JSON.stringify(definition.button || { name: definition.name || 'OKla', icon: '✅', actions: [] }));
+  const cfg = JSON.parse(JSON.stringify(definition.button || { name: definition.name || 'Complete', icon: '✅', actions: [] }));
   cfg.actions = cfg.actions || [];
   const writable = Object.entries(ctx.sema).filter(([, t]) => !READ_ONLY.has(t.type) && !['relation', 'file', 'place'].includes(t.type));
   const list = h('div', { class: 'button-actions' });
@@ -346,7 +346,7 @@ function setPropertyButton(ctx, short) {
     const kl = await colGroups;
     list.innerHTML = '';
     cfg.actions.forEach((e, i) => {
-      const deleteFn = h('button', { class: 'small-button', text: '✕', title: 'Eylemi delete', onclick: () => { cfg.actions.splice(i, 1); draw(); } });
+      const deleteFn = h('button', { class: 'small-button', text: '✕', title: 'Delete action', onclick: () => { cfg.actions.splice(i, 1); draw(); } });
       let fields = [];
       if (e.type === 'update') {
         const t = ctx.sema[e.property]?.type || 'text';
@@ -359,15 +359,15 @@ function setPropertyButton(ctx, short) {
         else if (e.operation === 'set' && t !== 'checkbox') fields.push(enter(e.value, t === 'number' ? 'Number' : 'Text ({{today}}, {{ben}} available)', v => { e.value = t === 'number' ? Number(v) : v; }));
         else if (e.operation === 'artir') fields.push(enter(e.value ?? 1, 'Increase', v => { e.value = Number(v) || 1; }));
       } else if (e.type === 'row') {
-        fields = [choice([['', 'Database select...'], ...kl.map(k => [k.id, (k.icon || '🗃') + ' ' + (k.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
+        fields = [choice([['', 'Select a database...'], ...kl.map(k => [k.id, (k.icon || '🗃') + ' ' + (k.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
           enter(e.title, 'Title ({{today}} available)', v => { e.title = v; }),
           h('label', { class: 'small-text' }, h('input', { type: 'checkbox', checked: !!e.ac, onchange: x => { e.ac = x.target.checked; } }), ' Open when created')];
       } else if (e.type === 'open') {
         fields = [enter(e.target === 'this' ? '' : e.target, 'Empty = open this record; or https://...', v => { e.target = v.trim() || 'this'; })];
       } else if (e.type === 'icon') {
-        fields = [enter(e.icon, 'Emoji, or. ✅', v => { e.icon = v.trim(); })];
+        fields = [enter(e.icon, 'Emoji, e.g. ✅', v => { e.icon = v.trim(); })];
       } else if (e.type === 'notify') {
-        fields = [enter(e.text, 'Notification metni', v => { e.text = v; })];
+        fields = [enter(e.text, 'Notification text', v => { e.text = v; })];
       }
       list.append(h('div', { class: 'button-action' },
         h('div', { class: 'row' }, h('b', { text: `${i + 1}. ${BUTTON_ACTION_NAMES[e.type] || e.type}` }), h('span', { class: 'gap' }), deleteFn),
@@ -387,7 +387,7 @@ function setPropertyButton(ctx, short) {
     draw();
   } }))) });
   const m = modal(h('div', { class: 'button-setting-holder' },
-    h('h3', { text: 'Buton property: ' + (definition.name || '') }),
+    h('h3', { text: 'Button property: ' + (definition.name || '') }),
     h('div', { class: 'row' }, icon, label),
     h('label', { class: 'small-text' }, confirm, ' Ask for confirmation before running'),
     h('div', { class: 'muted small-text', text: 'This button appears on every record row; clicking it runs its actions in order for that record.' }),
@@ -402,7 +402,7 @@ function setPropertyButton(ctx, short) {
   draw();
 }
 
-// dogrulama
+// verification
 // states: verified / expired / none
 const VERIFY_OPTIONS = [{ id: 'verified', value: 'Verified', color: 'blue' }, { id: 'expired', value: 'Expired', color: 'orange' }, { id: 'none', value: 'Not verified', color: 'gray' }];
 function verifyStatus(d) {
@@ -456,7 +456,7 @@ function positionPicker(ctx, row, short, target) {
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } });
   const pp = popover(target, h('div', { class: 'filter-panel' }, input, h('div', { class: 'muted small-text', text: 'Press Enter to search. The query is sent to the OpenStreetMap Nominatim service.' }), outcome,
-    existing ? h('button', { class: 'button small', text: 'Konumu remove', onclick: () => save(null) }) : null), { width: 380 });
+    existing ? h('button', { class: 'button small', text: 'Remove location', onclick: () => save(null) }) : null), { width: 380 });
   setTimeout(() => input.focus(), 0);
 }
 
@@ -498,7 +498,7 @@ function datePicker(ctx, row, short, target) {
     if (ruleChanged) {
       tx([op.set('block', row.id, ['format', 'reminder', short], newHat)]);
       row.reminder = { ...(row.reminder || {}), [short]: newHat };
-      if (newHat) notify('⏰ Reminder kuruldu');
+      if (newHat) notify('⏰ Reminder set');
     }
     if (toWrite === null) { valueWrite(ctx, row.id, short, null); return; }
     let v = rangeStart.value ? (endVar.checked && lastItem.value ? `${rangeStart.value}/${lastItem.value}` : rangeStart.value) : null;
@@ -526,7 +526,7 @@ async function relationPicker(ctx, row, short, target) {
 // property management
 
 export async function propertyAdd(ctx, target, { view } = {}) {
-  menu(target, [{ title: 'Property tipi' }, ...PROP_TYPES.map(([t, label, icon]) => ({
+  menu(target, [{ title: 'Property type' }, ...PROP_TYPES.map(([t, label, icon]) => ({
     name: label, icon, click: async () => {
       const short = shortId();
       const names = new Set(Object.values(ctx.sema).map(x => x.name));
@@ -551,7 +551,7 @@ export async function propertyAdd(ctx, target, { view } = {}) {
         const twoWay = await new Promise(resolveOne => {
           let selection = null;
           menu(target, [{ title: 'Relation direction' },
-            { name: `Two directional`, icon: '⇄', description: `"${targetName}" shown inside the reverse property`, click: () => { selection = true; } },
+            { name: 'Two-way', icon: '⇄', description: `"${targetName}" shown inside the reverse property`, click: () => { selection = true; } },
             { name: 'One-way', icon: '→', description: 'Only visible in this database', click: () => { selection = false; } }],
             { width: 300, on_close: () => setTimeout(() => resolveOne(selection), 0) });
         });
@@ -591,7 +591,7 @@ export function propertyMenu(ctx, short, target, { view, vt } = {}) {
     { name: 'Rename', icon: '✎', click: async () => { const label = await ask('Property name', definition.name); if (label && label.trim()) { await schemaWrite(ctx, short, ['name'], label.trim()); ctx.refresh(); } } },
   ];
   if (t !== 'title') {
-    items.push({ name: 'Tip: ' + TYPE[t]?.name, icon: TYPE[t]?.icon || '?', alt: PROP_TYPES.filter(([x]) => !['relation', 'rollup'].includes(x)).map(([x, label, icon]) => ({
+    items.push({ name: 'Type: ' + TYPE[t]?.name, icon: TYPE[t]?.icon || '?', alt: PROP_TYPES.filter(([x]) => !['relation', 'rollup'].includes(x)).map(([x, label, icon]) => ({
       name: label, icon, selected: x === t, click: async () => {
         const newItem = { ...definition, type: x };
         if (SELECT_TYPES.has(x) && !newItem.options) newItem.options = [];
@@ -606,7 +606,7 @@ export function propertyMenu(ctx, short, target, { view, vt } = {}) {
   if (t === 'unique_id') items.push({ name: 'Prefix' + (definition.prefix ? `: ${definition.prefix}` : ' (e.g. GRV)'), icon: '№', click: async () => { const o = await ask('ID prefix', definition.prefix || '', { description: 'Example: GRV -> GRV-1, GRV-2 ...' }); if (o !== null) { await schemaWrite(ctx, short, ['prefix'], o.trim().toUpperCase().slice(0, 10) || null); ctx.refresh(); } } });
   if (t === 'rollup') items.push({ name: 'Rollup settings', icon: '∑', click: () => editRollup(ctx, short, target) });
   if (t === 'relation') items.push({
-    name: definition.property ? 'Two directional' : 'Make two-directional', icon: '⇄', selected: !!definition.property,
+    name: definition.property ? 'Two-way' : 'Make two-way', icon: '⇄', selected: !!definition.property,
     description: definition.property ? 'Click to make it one-way' : 'Adds a reverse property to the other database',
     click: () => twoWayChange(ctx, short),
   });
@@ -649,7 +649,7 @@ async function twoWayChange(ctx, short) {
   const otherCol = columnList.find(k => k.id === definition.collection_id);
   if (!otherCol) { notify('Linked database not found', 'error'); return; }
   if (definition.property) {
-    if (!await confirmBtn(`"${otherCol.name}" reverse property will be removed? Links here are kept.`, { yes: 'Make one-directional' })) return;
+    if (!await confirmBtn(`"${otherCol.name}" reverse property will be removed? Links here are kept.`, { yes: 'Make one-way' })) return;
     const ops = [op.set('collection', ctx.newCollectionKey, ['schema', short, 'property'], null)];
     if (otherCol.schema?.[definition.property]) ops.push(op.set('collection', otherCol.id, ['schema', definition.property], null));
     await tx(ops);
@@ -687,10 +687,10 @@ export function editFormula(ctx, short) {
   const properties = Object.values(ctx.sema).filter(x => x !== definition).map(x => h('button', { class: 'formula-item', text: x.name, onclick: () => add(`prop("${x.name}")`) }));
   const CATEGORIES = {
     'Logic': ['if(condition, a, b)', 'ifs(k1, a, k2, b, default)', 'and(a, b)', 'or(a, b)', 'not(x)', 'empty(x)', 'equal(a, b)', 'let(name, value, expr)', 'lets(a, 1, b, 2, expr)'],
-    'Text': ['length(x)', 'substring(m, bas, son)', 'contains(m, aranan)', 'test(m, "regex")', 'match(m, "regex")', 'replace(m, "regex", new)', 'replaceAll(m, "regex", new)', 'lower(m)', 'upper(m)', 'trim(m)', 'repeat(m, n)', 'padStart(m, n, "0")', 'padEnd(m, n, " ")', 'format(x)', 'concat(a, b)', 'join(list, ", ")', 'split(m, ",")', 'link(tag, url)', 'style(m, "b")'],
+    'Text': ['length(x)', 'substring(m, start, end)', 'contains(m, search)', 'test(m, "regex")', 'match(m, "regex")', 'replace(m, "regex", new)', 'replaceAll(m, "regex", new)', 'lower(m)', 'upper(m)', 'trim(m)', 'repeat(m, n)', 'padStart(m, n, "0")', 'padEnd(m, n, " ")', 'format(x)', 'concat(a, b)', 'join(list, ", ")', 'split(m, ",")', 'link(tag, url)', 'style(m, "b")'],
     'Number': ['add(a, b)', 'subtract(a, b)', 'multiply(a, b)', 'divide(a, b)', 'mod(a, b)', 'pow(a, b)', 'min(a, b)', 'max(a, b)', 'sum(list)', 'mean(list)', 'median(list)', 'abs(x)', 'round(x, 2)', 'ceil(x)', 'floor(x)', 'sqrt(x)', 'cbrt(x)', 'exp(x)', 'ln(x)', 'log10(x)', 'log2(x)', 'sign(x)', 'pi()', 'e()', 'toNumber(x)', 'formatNumber(x, "lira", 2)'],
-    'Date': ['now()', 'today()', 'minute(t)', 'hour(t)', 'day(t)', 'date(t)', 'week(t)', 'month(t)', 'year(t)', 'dateAdd(t, 1, "days")', 'dateSubtract(t, 1, "weeks")', 'dateBetween(a, b, "days")', 'dateRange(bas, son)', 'dateStart(interval)', 'dateEnd(interval)', 'timestamp(t)', 'fromTimestamp(ms)', 'formatDate(t, "DD MMMM YYYY")', 'parseDate("2026-12-04")'],
-    'List': ['at(list, 0)', 'first(list)', 'last(list)', 'slice(list, 0, 2)', 'sort(list)', 'reverse(list)', 'unique(list)', 'includes(list, x)', 'map(list, current * 2)', 'filter(list, current > 1)', 'find(list, current == x)', 'findIndex(list, current == x)', 'some(list, ifade)', 'every(list, ifade)', 'flat(list)', 'count(list)'],
+    'Date': ['now()', 'today()', 'minute(t)', 'hour(t)', 'day(t)', 'date(t)', 'week(t)', 'month(t)', 'year(t)', 'dateAdd(t, 1, "days")', 'dateSubtract(t, 1, "weeks")', 'dateBetween(a, b, "days")', 'dateRange(start, end)', 'dateStart(interval)', 'dateEnd(interval)', 'timestamp(t)', 'fromTimestamp(ms)', 'formatDate(t, "DD MMMM YYYY")', 'parseDate("2026-12-04")'],
+    'List': ['at(list, 0)', 'first(list)', 'last(list)', 'slice(list, 0, 2)', 'sort(list)', 'reverse(list)', 'unique(list)', 'includes(list, x)', 'map(list, current * 2)', 'filter(list, current > 1)', 'find(list, current == x)', 'findIndex(list, current == x)', 'some(list, expression)', 'every(list, expression)', 'flat(list)', 'count(list)'],
     'Diger': ['id()', 'name(person)'],
   };
   const functions = Object.entries(CATEGORIES).flatMap(([floorNo, list]) => [
@@ -703,7 +703,7 @@ export function editFormula(ctx, short) {
     clearTimeout(timestamp);
     timestamp = setTimeout(async () => {
       try {
-        const r = await request('/formula/try', { method: 'POST', body: { newCollectionKey: ctx.newCollectionKey, short, formula: field.value } });
+        const r = await request('/formula/try', { method: 'POST', body: { collection_id: ctx.newCollectionKey, short, formula: field.value } });
         preview.innerHTML = '';
         if (r.error) { preview.append(h('span', { class: 'error-value', text: '⚠ ' + r.error })); return; }
         preview.append(...r.results.map(x => h('div', { class: 'formula-result' }, h('span', { class: 'muted', text: x.title }),
@@ -723,7 +723,7 @@ export function editFormula(ctx, short) {
     h('h3', { text: 'Formula: ' + definition.name }), field,
     h('div', { class: 'menu-title', text: 'Properties' }), h('div', { class: 'formula-list' }, ...properties),
     preview,
-    h('div', { class: 'menu-title', text: 'Fonksiyonlar' }), h('div', { class: 'formula-list formula-scroll' }, ...functions),
+    h('div', { class: 'menu-title', text: 'Functions' }), h('div', { class: 'formula-list formula-scroll' }, ...functions),
     h('div', { class: 'muted small-text', text: 'Operators: + - * / % ^ == != < > <= >= and or not ? : · Method syntax: prop("Ad").upper() · Lambda: current, index. Evaluated on the server by a Python parser (no eval).' }),
     h('div', { class: 'question-buttons' }, h('button', { class: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'button blue', text: 'Save', onclick: save }))),
   { width: 520, class_name: 'centered' });
@@ -751,7 +751,7 @@ async function editRollup(ctx, short, target) {
   };
   selectRelation.addEventListener('change', fillTarget);
   fillTarget();
-  popover(target, h('div', { class: 'date-picker' }, h('label', { text: 'Relation' }), selectRelation, h('label', { text: 'Hedef property' }), selectTarget, h('label', { text: 'Hesap' }), selectFunction),
+  popover(target, h('div', { class: 'date-picker' }, h('label', { text: 'Relation' }), selectRelation, h('label', { text: 'Target property' }), selectTarget, h('label', { text: 'Calculate' }), selectFunction),
     { width: 260, on_close: async () => {
       await schemaWrite(ctx, short, [], { ...ctx.sema[short], relation: selectRelation.value, target_property: selectTarget.value, function: selectFunction.value });
       ctx.refresh();
@@ -898,7 +898,7 @@ export class dataDb {
       d('Filter' + (filterCount ? ` (${filterCount})` : ''), el => this.filterPanel(el), filterCount),
       d('Sort' + ((q.sort || []).length ? ` (${q.sort.length})` : ''), el => this.sortPanel(el), (q.sort || []).length),
       ['table', 'board', 'list', 'gallery'].includes(this.g.type) ? d('Group', el => this.groupMenu(el), q.group_by?.property) : null,
-      this.g.type === 'map' ? d('Konum: ' + (this.schemaObj[this.g.format?.map_by]?.name || 'otomatik'), el => menu(el, Object.keys(this.schemaObj).filter(k => this.schemaObj[k].type === 'place').map(k => ({ name: this.schemaObj[k].name, click: async () => { await this.formatWrite('map_by', k); this.refresh(); } })))) : null,
+      this.g.type === 'map' ? d('Location: ' + (this.schemaObj[this.g.format?.map_by]?.name || 'automatic'), el => menu(el, Object.keys(this.schemaObj).filter(k => this.schemaObj[k].type === 'place').map(k => ({ name: this.schemaObj[k].name, click: async () => { await this.formatWrite('map_by', k); this.refresh(); } })))) : null,
       this.g.type === 'calendar' || this.g.type === 'timeline' ? d('Date: ' + (this.schemaObj[this.dateProperty()]?.name || 'none'), el => this.datePropertySelect(el)) : null,
       d('Properties', el => this.propertiesPanel(el)),
       d('🔍', () => { searchBox.hidden = false; searchBox.focus(); }),
@@ -1218,7 +1218,7 @@ export class dataDb {
     if (!this.blockerShort()) {
       const e = shortId(), b = shortId();
       await tx([
-        op.set('collection', newCollectionKey, ['schema', e], { name: 'Engelleyen', type: 'relation', collection_id: newCollectionKey, property: b }),
+        op.set('collection', newCollectionKey, ['schema', e], { name: 'Blocked by', type: 'relation', collection_id: newCollectionKey, property: b }),
         op.set('collection', newCollectionKey, ['schema', b], { name: 'Blocked', type: 'relation', collection_id: newCollectionKey, property: e }),
         op.set('collection', newCollectionKey, ['format', 'blocked_by_property'], e),
       ]);
@@ -1525,7 +1525,7 @@ export class dataDb {
     this.bodyEl.append(holder);
   }
 
-  // form: soru = property, gonder = new row
+  // form: question = property, submit = new row
   formDraw() {
     const settingsData = this.g.format?.form || {};
     const questions = settingsData.sorular || {};
@@ -1569,7 +1569,7 @@ export class dataDb {
     send.addEventListener('click', async () => {
       const titleShort = Object.keys(this.schemaObj).find(k => this.schemaObj[k].type === 'title');
       const missing = writable.filter(p => (p.definition.type === 'title' || questions[p.short]?.zorunlu) && !questions[p.short]?.hidden && (answer[p.short] === undefined || answer[p.short] === '' || answer[p.short] === null || (Array.isArray(answer[p.short]) && !answer[p.short].length)));
-      if (missing.length) { notify('Zorunlu alanlar: ' + missing.map(p => p.definition.name).join(', '), 'error'); return; }
+      if (missing.length) { notify('Required fields: ' + missing.map(p => p.definition.name).join(', '), 'error'); return; }
       const rid = newId();
       const parentPageId = this.v.collection.parent_id || this.blockId;
       const ops = [op.set('block', rid, [], { type: 'page', properties: { title: [[String(answer[titleShort] || 'Form response')]] }, parent_id: parentPageId, parent_table: 'block', collection_id: this.block.collection_id })];
@@ -1629,7 +1629,7 @@ export class dataDb {
     this.bodyEl.append(map, h('div', { class: 'muted small-text db-note', text: `${pointList.length} locations shown` + (missing ? ` · ${missing} records have no location (click the "${this.schemaObj[short].name}" cell in table view to add one)` : '') }));
   }
 
-  // gosterge panel
+  // dashboard
   // The dashboard consists of modules. The view's Filter
   // is the global filter; each module's own filter, calculation and width are inside format.dashboard.modules.
   defaultModule(type) {
@@ -1640,7 +1640,7 @@ export class dataDb {
     if (type === 'list') return { id, type, title: 'Recently added', settings: { limit: 5, prop: searchOne('status', 'select', 'date') }, width: 2 };
     const p = searchOne('checkbox', 'status', 'verification', 'select');
     const t = this.schemaObj[p];
-    return { id, type: 'progress', title: 'OKlanma', settings: { prop: p, done: t && SELECT_TYPES.has(t.type) ? [t.options?.at(-1)?.id].filter(Boolean) : [] } };
+    return { id, type: 'progress', title: 'Completion', settings: { prop: p, done: t && SELECT_TYPES.has(t.type) ? [t.options?.at(-1)?.id].filter(Boolean) : [] } };
   }
 
   dashboardDraw() {
@@ -1653,7 +1653,7 @@ export class dataDb {
       const r = outcome[m.id] || {};
       gridEl.append(h('div', { class: 'metric-card' + (m.width === 2 ? ' wide' : '') },
         h('div', { class: 'metric-top' }, h('span', { class: 'metric-title', text: m.title || MODULE[m.type]?.[0] || 'Module' }),
-          m.filter?.filters?.length ? h('span', { class: 'badge', text: 'filtreli' }) : null, h('span', { class: 'gap' }),
+          m.filter?.filters?.length ? h('span', { class: 'badge', text: 'filtered' }) : null, h('span', { class: 'gap' }),
           !this.locked ? h('button', { class: 'small-button', text: '⋯', title: 'Module settings', onclick: e => this.moduleMenu(m, i, e.currentTarget) }) : null),
         r.error ? h('div', { class: 'error-text', text: r.error }) : this.moduleBody(m, r)));
     });
@@ -1676,7 +1676,7 @@ export class dataDb {
       const ratio = r.total ? Math.round(100 * r.done / r.total) : 0;
       return h('div', { class: 'metric-number' }, h('div', { class: 'metric-big', text: ratio + '%' }),
         h('div', { class: 'progress-track' }, h('div', { class: 'progress-fill', style: { width: ratio + '%' } })),
-        h('div', { class: 'muted small-text', text: a.prop ? `${r.done ?? 0} / ${r.total ?? 0} · ${own(a.prop)}` : 'Property select (⋯)' }));
+        h('div', { class: 'muted small-text', text: a.prop ? `${r.done ?? 0} / ${r.total ?? 0} · ${own(a.prop)}` : 'Select a property (⋯)' }));
     }
     if (m.type === 'list') {
       const definition = this.schemaObj[a.prop];
@@ -1697,7 +1697,7 @@ export class dataDb {
       { name: 'Change title', icon: '✎', click: async () => { const b = await ask('Module title', m.title || ''); if (b !== null) updateRow({ title: b.trim() }); } }];
     if (m.type === 'number') {
       const accounts = k => { const t = this.schemaObj[k].type; return t === 'checkbox' ? ['checked', 'percent_checked'] : ['number', 'formula', 'rollup'].includes(t) ? ['sum', 'average', 'min', 'max', 'not_empty'] : ['not_empty', 'empty', 'percent_not_empty', 'unique']; };
-      items.push({ name: 'Hesap: ' + (a.agg === 'count' || !a.agg ? 'Record count' : `${CALC_NAMES[a.agg]} · ${this.schemaObj[a.prop]?.name || '?'}`), icon: '#', alt: [
+      items.push({ name: 'Calculate: ' + (a.agg === 'count' || !a.agg ? 'Record count' : `${CALC_NAMES[a.agg]} · ${this.schemaObj[a.prop]?.name || '?'}`), icon: '#', alt: [
         { name: 'Record count', selected: !a.agg || a.agg === 'count', click: () => updateRow({ settings: { agg: 'count', prop: null } }) },
         ...properties().filter(k => this.schemaObj[k].type !== 'button').map(k => ({ name: this.schemaObj[k].name, alt: accounts(k).map(agg => ({ name: CALC_NAMES[agg], selected: a.prop === k && a.agg === agg, click: () => updateRow({ settings: { agg, prop: k } }) })) }))] });
     }
@@ -1709,9 +1709,9 @@ export class dataDb {
     }
     if (m.type === 'list') {
       items.push({ name: 'Shown property: ' + (this.schemaObj[a.prop]?.name || 'none'), icon: '☰', alt: [{ name: 'None', click: () => updateRow({ settings: { prop: null } }) }, ...properties().filter(k => !['title', 'button'].includes(this.schemaObj[k].type)).map(k => ({ name: this.schemaObj[k].name, selected: a.prop === k, click: () => updateRow({ settings: { prop: k } }) }))] },
-        { name: 'Sortma', icon: '⇅', alt: [{ name: 'Newest first', selected: !a.sort, click: () => updateRow({ settings: { sort: null } }) },
+        { name: 'Sort', icon: '⇅', alt: [{ name: 'Newest first', selected: !a.sort, click: () => updateRow({ settings: { sort: null } }) },
           ...properties('number', 'date', 'title', 'select', 'status', 'created_time', 'last_edited_time', 'last_visited_time').flatMap(k => [['ascending', '↑'], ['descending', '↓']].map(([d, ok]) => ({ name: `${this.schemaObj[k].name} ${ok}`, selected: a.sort?.[0]?.property === k && a.sort[0].direction === d, click: () => updateRow({ settings: { sort: [{ property: k, direction: d }] } }) })))] },
-        { name: 'Adet: ' + (a.limit || 5), icon: '№', alt: [3, 5, 10, 20].map(n => ({ name: String(n), selected: (a.limit || 5) === n, click: () => updateRow({ settings: { limit: n } }) })) });
+        { name: 'Count: ' + (a.limit || 5), icon: '№', alt: [3, 5, 10, 20].map(n => ({ name: String(n), selected: (a.limit || 5) === n, click: () => updateRow({ settings: { limit: n } }) })) });
     }
     if (m.type === 'progress') {
       const t = this.schemaObj[a.prop];
@@ -1719,16 +1719,16 @@ export class dataDb {
       if (t && SELECT_TYPES.has(t.type)) items.push({ name: 'Options counted as done', icon: '✓', alt: (t.options || []).map(o => ({ name: o.value, selected: (a.done || []).includes(o.id), click: () => { const s2 = new Set(a.done || []); s2.has(o.id) ? s2.delete(o.id) : s2.add(o.id); return updateRow({ settings: { done: [...s2] } }); } })) });
     }
     const fk = m.filter?.filters?.[0];
-    items.push({ name: 'Module filtresi' + (fk ? `: ${this.schemaObj[fk.property]?.name || '?'}` : ''), icon: '⏷', alt: [
-      ...(fk ? [{ name: 'Filteryi remove', icon: '✕', click: () => updateRow({ filter: null }) }] : []),
+    items.push({ name: 'Module filter' + (fk ? `: ${this.schemaObj[fk.property]?.name || '?'}` : ''), icon: '⏷', alt: [
+      ...(fk ? [{ name: 'Remove filter', icon: '✕', click: () => updateRow({ filter: null }) }] : []),
       ...properties('select', 'status', 'checkbox', 'verification').map(k => {
         const tt = this.schemaObj[k];
-        const optionList = tt.type === 'checkbox' ? [{ id: true, value: 'Isaretli' }, { id: false, value: 'Isaretsiz' }] : tt.type === 'verification' ? VERIFY_OPTIONS : tt.options || [];
+        const optionList = tt.type === 'checkbox' ? [{ id: true, value: 'Checked' }, { id: false, value: 'Unchecked' }] : tt.type === 'verification' ? VERIFY_OPTIONS : tt.options || [];
         const opr = tt.type === 'checkbox' ? 'checkbox_is' : tt.type === 'verification' ? 'verification_is' : 'enum_is';
         return { name: tt.name, alt: optionList.map(o => ({ name: o.value, selected: fk?.property === k && fk.filter.value?.value === o.id, click: () => updateRow({ filter: { operator: 'and', filters: [{ property: k, filter: { operator: opr, value: { type: 'exact', value: o.id } } }] } }) })) };
       })] },
       { name: m.width === 2 ? 'Make narrow' : 'Make wide', icon: '↔', click: () => updateRow({ width: m.width === 2 ? 1 : 2 }) },
-      i > 0 ? { name: 'Sola move', icon: '←', click: () => { [modules[i - 1], modules[i]] = [modules[i], modules[i - 1]]; this.modulesWrite(modules); } } : null,
+      i > 0 ? { name: 'Move left', icon: '←', click: () => { [modules[i - 1], modules[i]] = [modules[i], modules[i - 1]]; this.modulesWrite(modules); } } : null,
       i < modules.length - 1 ? { name: 'Move right', icon: '→', click: () => { [modules[i + 1], modules[i]] = [modules[i], modules[i + 1]]; this.modulesWrite(modules); } } : null,
       { name: 'Delete module', icon: '🗑', click: () => { modules.splice(i, 1); this.modulesWrite(modules); } });
     menu(target, items.filter(Boolean));
@@ -1746,7 +1746,7 @@ export class dataDb {
     const buttonEl = (text, f) => h('button', { class: 'db-tool-button', text: text, onclick: e => f(e.currentTarget) });
     const isDate = ['date', 'created_time', 'last_edited_time', 'last_visited_time'].includes(this.schemaObj[settingsData.x]?.type);
     const headerBar = h('div', { class: 'chart-settings' },
-      ...[['bar', '▮ Column'], ['hbar', '▬ Horizontal'], ['line', '📈 Line'], ['donut', '◔ Halka']].map(([t, label]) =>
+      ...[['bar', '▮ Column'], ['hbar', '▬ Horizontal'], ['line', '📈 Line'], ['donut', '◔ Donut']].map(([t, label]) =>
         h('button', { class: 'db-tool-button' + ((settingsData.type || 'bar') === t ? ' active' : ''), text: label, onclick: () => write('type', t) })),
       h('span', { class: 'tool-separator' }),
       buttonEl('X: ' + property(settingsData.x), el => menu(el, Object.keys(this.schemaObj).filter(k => !['relation', 'rollup', 'formula', 'file', 'place', 'button', 'verification'].includes(this.schemaObj[k].type))
@@ -1791,7 +1791,7 @@ export class dataDb {
         angleValue = lastItem;
       });
       svg.append(s('text', { x: cx, y: cy - 4, 'text-anchor': 'middle', class: 'chart-large' }, numberValue(Math.round(totalCount * 100) / 100)),
-        s('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'chart-small' }, settingsData.y === 'count' || !settingsData.y ? 'record' : 'toplam'));
+        s('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'chart-small' }, settingsData.y === 'count' || !settingsData.y ? 'record' : 'total'));
       buckets.slice(0, 12).forEach((k, i) => {
         const yy = 30 + i * 20;
         svg.append(s('rect', { x: 300, y: yy - 10, width: 12, height: 12, rx: 3, fill: colorValue(k.keyword, i) }),
@@ -1867,7 +1867,7 @@ export class dataDb {
 
   renderCalendar() {
     const tk = this.dateProperty();
-    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Calendar needs a date property. ', h('button', { class: 'button small', text: 'Date property select', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
+    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Calendar needs a date property. ', h('button', { class: 'button small', text: 'Select a date property', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
     const yearValue = this.monthValue.getFullYear(), monthValue = this.monthValue.getMonth();
     const headerBar = h('div', { class: 'calendar-top' },
       h('strong', { text: this.monthValue.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) }),
@@ -1924,7 +1924,7 @@ export class dataDb {
   // timeline
   timeDraw() {
     const tk = this.dateProperty();
-    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Timeline needs a date property. ', h('button', { class: 'button small', text: 'Date property select', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
+    if (!tk) { this.bodyEl.append(h('div', { class: 'db-empty' }, 'Timeline needs a date property. ', h('button', { class: 'button small', text: 'Select a date property', onclick: e => this.datePropertySelect(e.currentTarget) }))); return; }
     const GUN_EN = 34, DAY_COUNT = 42;
     if (!this.zBas) { const b = new Date(); b.setDate(b.getDate() - ((b.getDay() + 6) % 7) - 7); this.zBas = new Date(b.getFullYear(), b.getMonth(), b.getDate()); }
     const rangeStart = this.zBas;
@@ -2014,7 +2014,7 @@ export class dataDb {
     });
   }
 
-  // paneller
+  // panels
   filterPanel(target, newProperty) {
     const q = this.g.query2 || {};
     const filter = clone(q.filter) || { operator: 'and', filters: [] };
@@ -2171,7 +2171,7 @@ export class dataDb {
     popover(target, holder, { width: 300 });
   }
 
-  // otomasyonlar
+  // automations
   // Runs on the server (app/automation.py): triggers whichever client changes it.
   async automationList() {
     const newCollectionKey = this.block.collection_id;
@@ -2181,7 +2181,7 @@ export class dataDb {
     const colGroups = await request('/collections').catch(() => []);
     const choice = (optionList, cellValue, f) => { const s = h('select', { class: 'input small' }, ...optionList.map(([v, label]) => h('option', { value: v, text: label, selected: String(v) === String(cellValue ?? '') }))); s.addEventListener('change', () => f(s.value)); return s; };
     const enter = (cellValue, ph, f) => { const g = h('input', { class: 'input small', value: cellValue ?? '', placeholder: ph }); g.addEventListener('input', () => f(g.value)); return g; };
-    const ACTION = { update: 'Update this record property', row: 'Add record to another database', notify: 'Send notification to inbox' };
+    const ACTION = { update: 'Update a property of this record', row: 'Add record to another database', notify: 'Send notification to inbox' };
     const holder = h('div', { class: 'automation-list' });
     const draw = () => {
       holder.innerHTML = '';
@@ -2207,9 +2207,9 @@ export class dataDb {
             if ((e.operation === 'set' || e.operation === 'add') && SELECT_TYPES.has(type)) field.push(choice([['', 'Select...'], ...(schemaDef[e.property].options || []).map(x => [x.id, x.value])], e.value, v => { e.value = v; }));
             else if (e.operation === 'set' && type !== 'checkbox') field.push(enter(e.value, type === 'number' ? 'Number' : 'Text ({{today}}, {{record}})', v => { e.value = type === 'number' ? Number(v) : v; }));
           } else if (e.type === 'row') {
-            field = [choice([['', 'Database select...'], ...colGroups.map(x => [x.id, (x.icon || '🗃') + ' ' + (x.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
+            field = [choice([['', 'Select a database...'], ...colGroups.map(x => [x.id, (x.icon || '🗃') + ' ' + (x.name || 'Untitled')])], e.newCollectionKey, v => { e.newCollectionKey = v; }),
               enter(e.title, 'Title ({{record}}, {{today}})', v => { e.title = v; })];
-          } else field = [enter(e.text, 'Notification metni ({{record}})', v => { e.text = v; })];
+          } else field = [enter(e.text, 'Notification text ({{record}})', v => { e.text = v; })];
           return h('div', { class: 'automation-action' }, h('span', { class: 'muted small-text', text: `${j + 1}. ${ACTION[e.type]}` }), ...field,
             h('button', { class: 'small-button', text: '✕', onclick: () => { o.actions.splice(j, 1); draw(); } }));
         });
@@ -2236,7 +2236,7 @@ export class dataDb {
         h('button', { class: 'button blue', text: 'Save', onclick: async () => {
           await tx([op.set('collection', newCollectionKey, ['format', 'otomasyonlar'], list)]);
           this.v.collection.format = { ...(this.v.collection.format || {}), automations: list };
-          notify(`${list.filter(x => x.open !== false).length} automation active`);
+          notify(`Active automations: ${list.filter(x => x.open !== false).length}`);
           m.close();
         } }))), { width: 760 });
     draw();
@@ -2277,7 +2277,7 @@ export class dataDb {
   viewMenu(g, target) {
     const items = [
       { name: 'Rename', icon: '✎', click: () => this.renameView(g) },
-      { name: 'Tipi change', icon: '↻', alt: VIEW_TYPES.map(([t, label, icon]) => ({ name: label, icon, selected: g.type === t, click: async () => { await tx([op.set('collection_view', g.id, ['type'], t)]); this.upload(g.id); } })) },
+      { name: 'Change type', icon: '↻', alt: VIEW_TYPES.map(([t, label, icon]) => ({ name: label, icon, selected: g.type === t, click: async () => { await tx([op.set('collection_view', g.id, ['type'], t)]); this.upload(g.id); } })) },
       { name: 'Duplicate', icon: '⧉', click: () => this.viewAddType(g.type, g.name + ' copy', g.id) },
     ];
     if (this.v.view_list.length > 1) {
@@ -2353,10 +2353,10 @@ function calculate(fn, valuesMap, definition) {
     case 'empty': return 'Empty ' + valuesMap.filter(isEmpty).length;
     case 'not_empty': return 'Filled ' + valuesMap.filter(v => !isEmpty(v)).length;
     case 'percent_empty': return 'Empty ' + (n ? Math.round(100 * valuesMap.filter(isEmpty).length / n) : 0) + '%';
-    case 'sum': return 'Toplam ' + numberFormat(numbers.reduce((a, b) => a + b, 0));
-    case 'average': return numbers.length ? 'Ort ' + numberFormat(numbers.reduce((a, b) => a + b, 0) / numbers.length) : 'Ort —';
+    case 'sum': return 'Sum ' + numberFormat(numbers.reduce((a, b) => a + b, 0));
+    case 'average': return numbers.length ? 'Average ' + numberFormat(numbers.reduce((a, b) => a + b, 0) / numbers.length) : 'Average —';
     case 'min': return numbers.length ? 'Min ' + numberFormat(Math.min(...numbers)) : 'Min —';
-    case 'max': return numbers.length ? 'Maks ' + numberFormat(Math.max(...numbers)) : 'Maks —';
+    case 'max': return numbers.length ? 'Max ' + numberFormat(Math.max(...numbers)) : 'Max —';
     case 'range': return numbers.length ? 'Range ' + numberFormat(Math.max(...numbers) - Math.min(...numbers)) : 'Range —';
     case 'checked': return 'Checked ' + valuesMap.filter(Boolean).length;
     case 'percent_checked': return 'Checked ' + (n ? Math.round(100 * valuesMap.filter(Boolean).length / n) : 0) + '%';
@@ -2374,7 +2374,7 @@ const DATE_TYPES = new Set(['date', 'created_time', 'last_edited_time', 'last_vi
 const RELATIVE_DATES = [['exact', 'Exact date'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['yesterday', 'Yesterday'], ['one_week_ago', 'One week ago'], ['one_week_from_now', 'One week from now'], ['one_month_ago', '1 month ago'], ['one_month_from_now', '1 month from now']];
 const RELATIVE_RANGES = [['the_past_week', 'Last week'], ['the_past_month', 'Last month'], ['the_past_year', 'Last year'], ['this_week', 'This week'], ['the_next_week', 'Next week'], ['the_next_month', 'Next month'], ['the_next_year', 'Next year']];
 const CHECK_OPS = [['checkbox_is', 'is checked'], ['checkbox_is_not', 'is not checked']];
-const VERIFY_OPS = [['verification_is', 'durumu'], ['verification_is_not', 'durumu not']];
+const VERIFY_OPS = [['verification_is', 'is'], ['verification_is_not', 'is not']];
 
 function operators(type) {
   if (['number', 'rollup'].includes(type)) return NUMBER_OPS;

@@ -74,7 +74,7 @@ const COMMANDS = [
   { db: 'chart', name: 'Graph view', icon: '📊', keyword: 'database chart chart' },
   { db: 'feed', name: 'Feed view', icon: '📰', keyword: 'database feed flow' },
   { db: 'form_editor', name: 'Form', icon: '📝', keyword: 'database form survey' },
-  { db: 'map', name: 'Harita view', icon: '🗺', keyword: 'database map map location' },
+  { db: 'map', name: 'Map view', icon: '🗺', keyword: 'database map map location' },
   { operation: 'linked_db', name: 'Linked database', icon: '↗', keyword: 'linked database view connection' },
   { dbPage: 'table', name: 'Full page database', icon: '🗃', keyword: 'database full page database page' },
   { title: 'Advanced' },
@@ -84,11 +84,11 @@ const COMMANDS = [
   { operation: 'sync', name: 'Synced block', icon: '⟳', keyword: 'synced block sync', description: 'Shows the same content on multiple pages' },
   { type: 'button', name: 'Button', icon: '⏺', keyword: 'button button button automation', description: 'On click: add a block, add a row, or open a page' },
   { operation: 'tabs', name: 'Tabs', icon: '⊟', keyword: 'tabs', description: 'Split content into tabs' },
-  { operation: 'column2', name: '2 column', icon: '⫴', keyword: 'column' },
-  { operation: 'column3', name: '3 column', icon: '⫴', keyword: 'column' },
-  { operation: 'column4', name: '4 column', icon: '⫴', keyword: 'column' },
-  { operation: 'column5', name: '5 column', icon: '⫴', keyword: 'column' },
-  { title: 'Row inside' },
+  { operation: 'column2', name: '2 columns', icon: '⫴', keyword: 'column' },
+  { operation: 'column3', name: '3 columns', icon: '⫴', keyword: 'column' },
+  { operation: 'column4', name: '4 columns', icon: '⫴', keyword: 'column' },
+  { operation: 'column5', name: '5 columns', icon: '⫴', keyword: 'column' },
+  { title: 'Inline' },
   { operation: 'mention', name: 'Mention page', icon: '@', keyword: 'mention link page' },
   { operation: 'date', name: 'Today\'s date', icon: '📅', keyword: 'date date today' },
   { operation: 'ieq', name: 'Inline equation', icon: '√', keyword: 'inline equation math formula' },
@@ -206,7 +206,7 @@ function clearColumnOps(parentId) {
 const live = ids => (ids || []).filter(i => B[i] && B[i].alive !== false && !B[i].moved_to_trash);
 
 export async function loadPage(id) {
-  const v = await request('/page/' + id + '?ziyaret=0');
+  const v = await request('/page/' + id + '?visit=0');
   storeLocal(v.bloklar);
   return v;
 }
@@ -519,8 +519,8 @@ export class Page {
     url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) choice(url.value.trim()); });
     const p = popover(target, h('div', { class: 'cover-picker' },
       h('div', { class: 'menu-title', text: 'Colors and gradients' }), gridEl,
-      h('div', { class: 'menu-title', text: 'Upload or connection' }),
-      h('div', { class: 'row' }, h('button', { class: 'button', text: 'File select...', onclick: () => file.click() }), file), url),
+      h('div', { class: 'menu-title', text: 'Upload or link' }),
+      h('div', { class: 'row' }, h('button', { class: 'button', text: 'Choose file...', onclick: () => file.click() }), file), url),
     { width: 380 });
   }
 
@@ -623,7 +623,7 @@ export class Page {
       canvas.addEventListener('pointercancel', finish);
       const selectable = (el, f) => { el.addEventListener('click', e => { e.stopPropagation(); f(); tool.querySelectorAll('.selected').forEach(x => x.classList.remove('selected')); el.classList.add('selected'); }); return el; };
       tool.append(
-        ...colors.map((r, i) => selectable(h('button', { class: 'drawing-color' + (i ? '' : ' selected'), title: 'Kalem', style: { background: r === 'currentColor' ? 'var(--text)' : r } }), () => { colorValue = r; eraser = false; })),
+        ...colors.map((r, i) => selectable(h('button', { class: 'drawing-color' + (i ? '' : ' selected'), title: 'Pen', style: { background: r === 'currentColor' ? 'var(--text)' : r } }), () => { colorValue = r; eraser = false; })),
         h('span', { class: 'drawing-separator' }),
         ...[[2, 'Thin'], [4, 'Medium'], [8, 'Bold']].map(([k, label]) => h('button', { class: 'drawing-thickness', title: label, onclick: e => { e.stopPropagation(); thickness = k; tool.querySelectorAll('.drawing-thickness').forEach(x => x.classList.toggle('active', x === e.currentTarget)); } }, h('span', { style: { height: k + 'px' } }))),
         h('span', { class: 'drawing-separator' }),
@@ -730,7 +730,7 @@ export class Page {
         if (t === 'transclusion_reference') {
           el.dataset.sync = source || '';
           const c = h('div', { class: 'children synced-body', dataset: { parent: source || '' } });
-          if (!source) c.append(h('div', { class: 'muted', text: 'Empty synced connection.' }));
+          if (!source) c.append(h('div', { class: 'muted', text: 'Empty synced block.' }));
           else if (!B[source]) {
             c.append(h('div', { class: 'muted', text: 'Loading synced block...' }));
             loadPage(source).then(() => this.refreshBlock(id)).catch(() => { c.innerHTML = ''; c.append(h('div', { class: 'muted', text: 'Original synced block not found or deleted.' })); });
@@ -759,7 +759,7 @@ export class Page {
       case 'breadcrumb': inner.append(h('div', { class: 'block-path' }, ...this.pathParts())); break;
       case 'alias': {
         const target = f.alias_pointer?.id;
-        const s = target ? pageName(target) : { title: 'Empty connection', icon: null };
+        const s = target ? pageName(target) : { title: 'Empty link', icon: null };
         inner.append(h('div', { class: 'page-badge connection-block', dataset: target ? { go: target } : {}, title: 'Link to page' },
           h('span', { class: 'page-badge-icon', text: s.icon || '📄' }),
           h('span', { class: 'page-badge-name', text: s.title || 'Untitled' }),
@@ -785,7 +785,7 @@ export class Page {
       const c = h('div', { class: 'children', dataset: { parent: id } });
       if ((t === 'toggle' || f.toggleable) && !toggleOpen(id)) c.hidden = true;
       if (t === 'transclusion_container' && !live(b.content).length && !this.locked) {
-        c.append(h('div', { class: 'toggle-empty', text: 'Empty synced block. Yazmak for click.', onclick: () => this.insideAdd(id) }));
+        c.append(h('div', { class: 'toggle-empty', text: 'Empty synced block. Click to write.', onclick: () => this.insideAdd(id) }));
       }
       this.fillChildren(c, id, depth + 1);
       if ((t === 'toggle' || (f.toggleable && toggleOpen(id))) && !live(b.content).length && !this.locked) {
@@ -813,7 +813,7 @@ export class Page {
     return h('div', { class: 'code-holder' },
       h('div', { class: 'code-top', contenteditable: 'false' }, selection,
         h('button', { class: 'small-button', text: 'Copy', onclick: () => copyToClipboard(rtText(B[b.id].properties?.title)) }),
-        h('button', { class: 'small-button', text: f.code_wrap === false ? 'Sar' : 'Wrap', onclick: () => this.formatWrite('code_wrap', f.code_wrap === false, b.id) })),
+        h('button', { class: 'small-button', text: f.code_wrap === false ? 'Wrap' : 'Unwrap', onclick: () => this.formatWrite('code_wrap', f.code_wrap === false, b.id) })),
       pre);
   }
 
@@ -993,7 +993,7 @@ export class Page {
       for (const c of live(B[id]?.content)) {
         const b = B[c];
         if (/^heading[123]$/.test(b.type)) {
-          list.append(h('a', { class: 'contents-item level' + b.type.slice(-1), text: titleText(b) || 'Untitled title', dataset: { scroll: c } }));
+          list.append(h('a', { class: 'contents-item level' + b.type.slice(-1), text: titleText(b) || 'Untitled heading', dataset: { scroll: c } }));
         }
         if (b.type !== 'page' && b.type !== 'collection_view') walk(c);
       }
@@ -1126,11 +1126,11 @@ export class Page {
       if (id !== this.rootId || !list.length) return;
       const inner = h('div', { class: 'back-connection-list', hidden: true },
         ...list.map(s => h('a', { class: 'back-connection', dataset: { go: s.id } }, (s.icon || '📄') + ' ' + s.title)));
-      this.backlinkContainer.append(h('button', { class: 'small-button', text: `↗ ${list.length} back connection`, onclick: () => { inner.hidden = !inner.hidden; } }), inner);
+      this.backlinkContainer.append(h('button', { class: 'small-button', text: `↗ ${list.length} backlink${list.length === 1 ? '' : 's'}`, onclick: () => { inner.hidden = !inner.hidden; } }), inner);
     } catch { /* silent */ }
   }
 
-  // yazma
+  // typing
   textSave(id, rt) {
     delayed('t:' + id, op.set('block', id, ['properties', 'title'], rt));
   }
@@ -1282,7 +1282,7 @@ export class Page {
     return ops;
   }
 
-  // klavye
+  // keyboard
   pressedKey(e) {
     if (this.openMenu && (this.slash || this.mentionMenu)) {
       if (e.key === 'Escape') { e.preventDefault(); this.menuClose(); return; }
@@ -1677,7 +1677,7 @@ export class Page {
   tabMenu(tabId, pid, target) {
     menu(target, [
       { name: 'Rename', icon: '✎', click: () => this.tabRename(pid) },
-      { name: 'Sola move', icon: '←', click: async () => { const l = live(B[tabId].content); const i = l.indexOf(pid); if (i > 0) { await tx(moveOps(pid, tabId, 'block', { before: l[i - 1] })); this.refreshBlock(tabId); } } },
+      { name: 'Move left', icon: '←', click: async () => { const l = live(B[tabId].content); const i = l.indexOf(pid); if (i > 0) { await tx(moveOps(pid, tabId, 'block', { before: l[i - 1] })); this.refreshBlock(tabId); } } },
       { name: 'Delete tab', icon: '🗑', danger: true, inactive: live(B[tabId].content).length < 2, click: async () => { if (live(B[tabId].content).length < 2) return; await tx(deleteBlockOps(pid)); this.refreshBlock(tabId); } },
     ]);
   }
@@ -1687,7 +1687,7 @@ export class Page {
     const a = b.format?.button || {};
     return h('div', { class: 'button-holder', contenteditable: 'false' },
       h('button', { class: 'button-block', onclick: () => this.buttonRun(b.id) }, h('span', { text: a.icon || '⏺' }), h('span', { text: a.name || 'Button' })),
-      !this.locked ? h('button', { class: 'small-button button-setting', text: '⚙', title: 'Butonu edit', onclick: () => this.buttonSetFn(b.id) }) : null,
+      !this.locked ? h('button', { class: 'small-button button-setting', text: '⚙', title: 'Edit button', onclick: () => this.buttonSetFn(b.id) }) : null,
       a.actions?.length ? null : h('span', { class: 'muted small-text', text: 'No actions defined' }));
   }
 
@@ -1712,11 +1712,11 @@ export class Page {
         } else if (e.type === 'row' && e.newCollectionKey) {
           const cols = await request('/collections');
           const columnRef = cols.find(c => c.id === e.newCollectionKey);
-          if (!columnRef) { notify('Butonun database not found', 'error'); continue; }
+          if (!columnRef) { notify('The button\'s database was not found', 'error'); continue; }
           const rid = newId();
           await tx([op.set('block', rid, [], { type: 'page', properties: { title: [[variable(e.title) || 'New record']] }, parent_id: columnRef.parent_id, parent_table: 'block', collection_id: columnRef.id })]);
           this.databases.forEach(v => v.block?.collection_id === columnRef.id && v.refresh());
-          notify(`"${columnRef.name}" to database record added`);
+          notify(`Record added to "${columnRef.name}"`);
           if (e.ac) emit('open-row', rid);
         } else if (e.type === 'open' && e.target) {
           if (/^https?:\/\//.test(e.target)) window.open(e.target, '_blank', 'noopener'); else emit('go', e.target);
@@ -1749,14 +1749,14 @@ export class Page {
           k.addEventListener('change', () => { e.placeInfo = k.value; });
           fields.push(ta, k);
         } else if (e.type === 'row') {
-          const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Database select' }), ...cols.map(c => h('option', { value: c.id, text: (c.icon || '🗃') + ' ' + c.name, selected: c.id === e.newCollectionKey })));
+          const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Select a database' }), ...cols.map(c => h('option', { value: c.id, text: (c.icon || '🗃') + ' ' + c.name, selected: c.id === e.newCollectionKey })));
           k.addEventListener('change', () => { e.newCollectionKey = k.value; });
           const rangeStart = h('input', { class: 'input small', placeholder: 'Title, e.g. Meeting {{date}}', value: e.title || '' });
           rangeStart.addEventListener('input', () => { e.title = rangeStart.value; });
           const openIt = h('label', { class: 'small-text' }, h('input', { type: 'checkbox', checked: !!e.ac, onchange: parentPageId => { e.ac = parentPageId.target.checked; } }), ' Open added record');
           fields.push(k, rangeStart, openIt);
         } else if (e.type === 'open') {
-          const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Page select' }), ...pages.map(sf => h('option', { value: sf.id, text: (sf.icon || '📄') + ' ' + sf.title, selected: sf.id === e.target })));
+          const k = h('select', { class: 'input small' }, h('option', { value: '', text: 'Select a page' }), ...pages.map(sf => h('option', { value: sf.id, text: (sf.icon || '📄') + ' ' + sf.title, selected: sf.id === e.target })));
           const url = h('input', { class: 'input small', placeholder: 'or https://...', value: /^https?:/.test(e.target || '') ? e.target : '' });
           k.addEventListener('change', () => { e.target = k.value; url.value = ''; });
           url.addEventListener('input', () => { e.target = url.value.trim(); });
@@ -1775,7 +1775,7 @@ export class Page {
     const md = modal(h('div', { class: 'question button-setting-holder' },
       h('h3', { text: 'Button' }),
       h('div', { class: 'row' }, icon, label),
-      h('div', { class: 'menu-title', text: 'Eylemler (in order works)' }), list,
+      h('div', { class: 'menu-title', text: 'Actions (run in order)' }), list,
       h('button', { class: 'button small', text: '+ Add action', onclick: () => { a.actions.push({ type: 'add', placeInfo: 'alt' }); draw(); } }),
       h('label', { class: 'small-text row' }, confirm, 'Ask for confirmation before running'),
       h('p', { class: 'muted small-text', text: 'Variables: {{today}} {{date}} {{time}}' }),
@@ -1859,8 +1859,8 @@ export class Page {
         d('<i>i</i>', 'Italic (Ctrl+I)', () => this.formatApply(this.toolText, ['i'])),
         d('<u>U</u>', 'Underline (Ctrl+U)', () => this.formatApply(this.toolText, ['_'])),
         d('<s>S</s>', 'Strikethrough (Ctrl+Shift+S)', () => this.formatApply(this.toolText, ['s'])),
-        d('&lt;/&gt;', 'Kod (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
-        d('√x', 'Denklem', () => this.makeSelectionEquation(this.toolText)),
+        d('&lt;/&gt;', 'Code (Ctrl+E)', () => this.formatApply(this.toolText, ['c'])),
+        d('√x', 'Equation', () => this.makeSelectionEquation(this.toolText)),
         d('🔗', 'Link (Ctrl+Shift+K)', () => this.linkAdd(this.toolText)),
         d('A ▾', 'Color', el => this.colorMenusu(el, selectionRange(this.toolText))),
         h('span', { class: 'tool-separator' }),
@@ -1877,7 +1877,7 @@ export class Page {
 
   colorMenusu(el, selection) {
     const m = this.toolText;
-    const items = [{ title: 'Text rengi' },
+    const items = [{ title: 'Text color' },
       ...COLORS.map(([k, label]) => ({ name: label, ikonHtml: `<span class="color-sample color-${k}">A</span>`, icon: 'A', click: () => this.formatUygula2(m, ['h', k], selection) })),
       { title: 'Background' },
       ...COLORS.filter(([k]) => k !== 'default').map(([k, label]) => ({ name: label + ' background', ikonHtml: `<span class="color-sample color-${k}_background">A</span>`, icon: 'A', click: () => this.formatUygula2(m, ['h', k + '_background'], selection) }))];
@@ -2130,12 +2130,12 @@ export class Page {
       ['Reminder in 1 hour', dateKey(oneHourLater.getTime()), oneHourLater.toTimeString().slice(0, 5)],
       ['Tonight at 18:00', dayOfMonth(0), '18:00'],
       ['Tomorrow 09:00\'da remind', dayOfMonth(1), '09:00'],
-      ['Next week at 09:00 reminder', dayOfMonth(7), '09:00'],
+      ['Reminder next week at 09:00', dayOfMonth(7), '09:00'],
     ].filter(([label], i) => ruleQuery ? true : (!q ? i === 2 : containsText(label, q)));
     const items = [
-      ...(people.length ? [{ title: 'Personler' }] : []),
-      ...people.map(k => ({ name: k.name, icon: '👤', description: k.ben ? 'Siz' : '', click: () => this.mentionAdd(['‣', [['u', k.id]]], follow) })),
-      { title: 'Pagelar' },
+      ...(people.length ? [{ title: 'People' }] : []),
+      ...people.map(k => ({ name: k.name, icon: '👤', description: k.ben ? 'You' : '', click: () => this.mentionAdd(['‣', [['u', k.id]]], follow) })),
+      { title: 'Pages' },
       ...pages.map(s => ({ name: s.title, icon: s.icon || '📄', click: () => this.mentionAdd(['‣', [['p', s.id]]], follow) })),
       ...(pages.length ? [] : [{ name: 'No matching page', icon: '·', inactive: true }]),
       { title: 'Date and reminder' },
@@ -2183,7 +2183,7 @@ export class Page {
       takePending('t:' + b.id);
       tx([op.set('block', b.id, ['properties', 'title'], rt)]);
       textWrite(m, rt);
-      if (newItem.reminder) notify('⏰ Reminder kuruldu: ' + writeDate(newItem.start_date) + ' ' + (newItem.start_time || '09:00'));
+      if (newItem.reminder) notify('⏰ Reminder set: ' + writeDate(newItem.start_date) + ' ' + (newItem.start_time || '09:00'));
     } });
   }
 
@@ -2275,7 +2275,7 @@ export class Page {
     };
     field.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); save(); } });
     const p = popover(target, h('div', { class: 'equation-layout' }, field, preview,
-      h('div', { class: 'row' }, h('small', { class: 'muted', text: 'Desteklenen: \\frac \\sqrt ^ _ \\sum \\int, Yunan harfleri' }),
+      h('div', { class: 'row' }, h('small', { class: 'muted', text: 'Supported: \\frac \\sqrt ^ _ \\sum \\int, Greek letters' }),
         h('button', { class: 'button blue', text: 'OK', onclick: save }))), { width: 420 });
     setTimeout(() => field.focus(), 0);
   }
@@ -2431,7 +2431,7 @@ export class Page {
     addEventListener('mouseup', drop);
   }
 
-  // block menusu
+  // block menu
   blockMenusu(id, target, convertOnly = false) {
     const b = B[id];
     const convert = Object.entries(TYPE_NAMES).map(([type, [label, icon]]) => ({ name: label, icon, selected: b.type === type, click: () => { this.selected.length > 1 ? this.rootSelected().forEach(i => this.convert(i, type)) : this.convert(id, type); } }));
@@ -2522,7 +2522,7 @@ export class Page {
         let lastItem = live(B[s.id].content).at(-1);
         for (const id of ids) { ops.push(...moveOps(id, s.id, 'block', lastItem ? { after: lastItem } : {})); lastItem = id; }
         await tx(ops);
-        notify(`${ids.length} block "${s.title}" to page moved`);
+        notify(`${ids.length} block${ids.length === 1 ? '' : 's'} moved to "${s.title}"`);
         this.choice([]);
         this.drawAll();
         emit('tree', null);

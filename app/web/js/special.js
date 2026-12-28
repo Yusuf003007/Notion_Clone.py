@@ -1,4 +1,4 @@
-// Ek ekranlar:
+// Extra screens:
 // - Home page: greeting, recently visited, upcoming, pending tasks
 // - Calendar: monthly view of the dates in all databases
 // - Meeting notes: "Meeting notes" database + new note from template; meeting detection banner
@@ -278,9 +278,9 @@ export const SHORTCUTS = [
   ['Ctrl+[ / Ctrl+]', 'Back / forward'], ['Ctrl+Shift+U', 'Go to top page'], ['Ctrl+G', 'Graph view'], ['Ctrl+\\', 'Sidebar'],
   ['Ctrl+Shift+L', 'Dark theme'], ['Ctrl+Shift+F', 'Focus mode'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'],
   ['/', 'Block menu'], ['@ ya da [[', 'Mention a page'], ['Ctrl+B / I / U / E', 'Bold / italic / underline / code'],
-  ['Ctrl+D', 'Block duplicate'], ['Tab / Shift+Tab', 'Indent'], ['Ctrl+Shift+↑↓', 'Block move'], ['Ctrl+Alt+0..9', 'Change block type'],
+  ['Ctrl+D', 'Duplicate block'], ['Tab / Shift+Tab', 'Indent'], ['Ctrl+Shift+↑↓', 'Move block'], ['Ctrl+Alt+0..9', 'Change block type'],
   ['Esc', 'Select block'], ['Ctrl+Enter', 'Check to-do / open toggle']];
-const MARKDOWN = [['#  ##  ###  ####', 'Title 1-4'], ['- * +', 'Madde checked list'], ['1.', 'Numbered list'], ['[]', 'To-do'],
+const MARKDOWN = [['#  ##  ###  ####', 'Title 1-4'], ['- * +', 'Bulleted list'], ['1.', 'Numbered list'], ['[]', 'To-do'],
   ['>', 'Dropdown list'], ['"', 'Quote'], ['```', 'Code block'], ['---', 'Divider'], ['**text**', 'Bold'], ['*text*', 'Italic'], ['`text`', 'Inline code'], ['~~text~~', 'Strikethrough']];
 
 function tableModal(title, rows) {
@@ -308,7 +308,7 @@ export function helpButton(diagnostics) {
 export const SIDEBAR_ITEMS = [
   ['inbox', 'Inbox'], ['graph', 'Graph view'], ['settings', 'Settings'], ['import', 'Import content'],
   ['denetim', 'Audit log'], ['odak', 'Focus mode'], ['trash', 'Trash']];
-export const SIDEBAR_SECTIONS = [['favorites', 'Favorites'], ['team', 'Team fields'], ['shared', 'Shared'], ['templates', 'Templates'], ['invite', 'Invite members card']];
+export const SIDEBAR_SECTIONS = [['favorites', 'Favorites'], ['team', 'Team areas'], ['shared', 'Shared'], ['templates', 'Templates'], ['invite', 'Invite members card']];
 const DEFAULT_CUSTOM = { customItems: [], sections: { favorites: true, team: true, shared: true, templates: false, invite: true } };
 
 export function sidebarSpecial() {

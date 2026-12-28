@@ -113,7 +113,7 @@ def apply(
 ) -> dict:
     """Applies the operations array within a single SQLite transaction."""
     if not isinstance(operations, list) or not operations:
-        raise OperationError("operations empty olamaz")
+        raise OperationError("operations must not be empty")
 
     affected: set[tuple[str, str]] = set()
     space_id_last = None
@@ -122,7 +122,7 @@ def apply(
     with conn:  # on error the whole batch is rolled back
         for order, op in enumerate(operations):
             if not isinstance(op, dict):
-                raise OperationError(f"operation {order}: sozluk degil")
+                raise OperationError(f"operation {order}: must be a dictionary")
             pointer = op.get("pointer") or {}
             table = pointer.get("table")
             record_id = pointer.get("id")
@@ -131,11 +131,11 @@ def apply(
             args = op.get("args")
 
             if table not in ALLOWED_TABLES:
-                raise OperationError(f"operation {order}: gecersiz table {table!r}")
+                raise OperationError(f"operation {order}: invalid table {table!r}")
             if not record_id or not isinstance(record_id, str):
                 raise OperationError(f"operation {order}: pointer.id not found")
             if not isinstance(path_value, list) or not all(isinstance(p, str) for p in path_value):
-                raise OperationError(f"operation {order}: path text listesi olmali")
+                raise OperationError(f"operation {order}: path must be a list of strings")
 
             space_id_last = pointer.get("spaceId") or space_id_last
             row = _read_row(conn, table, record_id)
@@ -159,7 +159,7 @@ def apply(
 
             if command == "set" and not path_value:
                 if not isinstance(args, dict):
-                    raise OperationError(f"operation {order}: koksuz set args sozluk olmali")
+                    raise OperationError(f"operation {order}: set without a path requires args to be a dictionary")
                 for col, raw_value in args.items():
                     old = _column_value(row, col) if col in row.keys() else None
                     _column_write(conn, table, record_id, col, raw_value, order)
@@ -187,7 +187,7 @@ def apply(
                     new = _write_internal(current, inner_path, args) if inner_path else args
                 elif command == "update":
                     if not isinstance(args, dict):
-                        raise OperationError(f"operation {order}: update args sozluk olmali")
+                        raise OperationError(f"operation {order}: update args must be a dictionary")
                     target = _read_internal(current, inner_path) if inner_path else current
                     target = dict(target) if isinstance(target, dict) else {}
                     target.update(args)
@@ -198,7 +198,7 @@ def apply(
                     items_list = _list_command(command, items_list, args, order)
                     new = _write_internal(current, inner_path, items_list) if inner_path else items_list
                 else:
-                    raise OperationError(f"operation {order}: bilinmeyen komut {command!r}")
+                    raise OperationError(f"operation {order}: unknown command {command!r}")
 
                 _column_write(conn, table, record_id, col, new, order)
                 if previous_schema is not None:
@@ -402,7 +402,7 @@ def _eav_write(conn, row, path_value, command, args, order, pointer, reverse_fla
     For two-way relations, returns the ids of the rows on the other side."""
     other_rows: list[str] = []
     if command != "set" or len(path_value) != 2 or not SHORT_ID.match(path_value[1]):
-        raise OperationError(f"operation {order}: {path_value[0]} yolu [\"{path_value[0]}\", kisa_id] olmali")
+        raise OperationError(f"operation {order}: {path_value[0]} path must be [\"{path_value[0]}\", short_id]")
     block_id, short = row["id"], path_value[1]
 
     if path_value[0] == "prop":
@@ -423,7 +423,7 @@ def _eav_write(conn, row, path_value, command, args, order, pointer, reverse_fla
                  json.dumps(args, ensure_ascii=False)))
     else:
         if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
-            raise OperationError(f"operation {order}: rel args id listesi olmali")
+            raise OperationError(f"operation {order}: rel args must be a list of ids")
         old_value = [r["to_block_id"] for r in conn.execute(
             "SELECT to_block_id FROM association_relation WHERE from_block_id = ?"
             " AND property_short_id = ? AND alive = 1 ORDER BY created_time",

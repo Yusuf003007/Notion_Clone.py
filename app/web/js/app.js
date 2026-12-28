@@ -127,7 +127,7 @@ function topBar() {
   for (const y of v.breadcrumb) urlPath.append(h('a', { class: 'path-item', text: y.title, onclick: e => (e.ctrlKey || e.metaKey) ? newTab(y.id) : go(y.id) }), h('span', { class: 'path-separator', text: '/' }));
   urlPath.append(h('span', { class: 'path-item active', id: 'path-title' }, (b.format?.page_icon ? b.format.page_icon + ' ' : '') + (titleText(b) || 'Untitled')));
   urlPath.append(privacyBadge(v, b));
-  if (b.format?.block_locked) urlPath.append(h('span', { class: 'badge', text: '🔒 Kilitli' }));
+  if (b.format?.block_locked) urlPath.append(h('span', { class: 'badge', text: '🔒 Locked' }));
   if (b.is_template) urlPath.append(h('span', { class: 'badge', text: '📋 Template' }));
   headerBar.append(...[
     urlPath,
@@ -150,7 +150,7 @@ function privacyBadge(v, b) {
   const shared = !!edge.data?.team?.open;
   const badge = h('button', { class: 'privacy-badge', title: team ? `In team space ${team.name}` : shared ? 'Shared on the local network' : 'Only in your workspace',
     onclick: e => menu(e.currentTarget, [
-      { title: 'Page yeri' },
+      { title: 'Page location' },
       { name: 'Special', icon: '🔒', selected: !team, inactive: !rootButton, click: () => edge.pageTeam(rootId, null) },
       ...teams.map(x => ({ name: x.name, icon: x.icon || '🏠', selected: team?.id === x.id, inactive: !rootButton, click: () => edge.pageTeam(rootId, x.id) })),
       { name: 'New team area...', icon: '+', click: () => edge.teamCreate() },
@@ -203,7 +203,7 @@ event.addEventListener('live-changed', async e => {
   }
   await main.liveUpdate(o);
   if (peekId) await preview.liveUpdate(o);
-  if (o.who && o.pages.includes(main.rootId)) { const d = $('#edited'); if (d) d.textContent = `${o.who} edited · az before`; }
+  if (o.who && o.pages.includes(main.rootId)) { const d = $('#edited'); if (d) d.textContent = `${o.who} edited · just now`; }
   presenceDraw();
 });
 startLive();
@@ -265,7 +265,7 @@ function pageMenu(target) {
     { name: 'Small text', icon: 'ᴀ', selected: !!f.page_small_text, click: () => write('page_small_text', !f.page_small_text || null) },
     { name: 'Full width', icon: '↔', selected: !!f.page_full_width, click: () => write('page_full_width', !f.page_full_width || null) },
     { name: 'Lock page', icon: '🔒', selected: !!f.block_locked, click: () => { write('block_locked', !f.block_locked || null); setTimeout(topBar, 50); } },
-    { name: 'Check as template', icon: '📋', selected: !!b.is_template, click: async () => { b.is_template = !b.is_template; await tx([op.set('block', b.id, ['is_template'], b.is_template ? 1 : 0)]); edge.upload(); topBar(); } },
+    { name: 'Mark as template', icon: '📋', selected: !!b.is_template, click: async () => { b.is_template = !b.is_template; await tx([op.set('block', b.id, ['is_template'], b.is_template ? 1 : 0)]); edge.upload(); topBar(); } },
     { name: 'Focus mode', icon: '🎯', shortcut: 'Ctrl+Shift+F', click: () => focusMode() },
     { splitter: true },
     { name: 'Duplicate', icon: '⧉', click: () => duplicatePage(b.id) },
@@ -298,7 +298,7 @@ async function movePage(target) {
   }
 }
 
-// yan panel
+// side panel
 function panelChange(kind, option) {
   panel = panel === kind && !option ? null : kind;
   panelDraw(option);
@@ -342,7 +342,7 @@ function peekClose(refresh = true) {
   peekId = null;
   document.body.classList.remove('peek-open');
   activePage = main;
-  if (refresh) sendAll().then(() => main.dbler.forEach(v => v.refresh()));
+  if (refresh) sendAll().then(() => main.databases.forEach(v => v.refresh()));
 }
 
 $('#peek-close').addEventListener('click', () => peekClose());
@@ -418,7 +418,7 @@ async function undo() {
 
 async function redo() {
   await sendAll();
-  try { await request('/redo', { method: 'POST' }); notify('Redondi'); }
+  try { await request('/redo', { method: 'POST' }); notify('Redone'); }
   catch (e) { notify(e.message, 'error'); return; }
   await refreshAll();
 }
@@ -429,7 +429,7 @@ function sidebarChange() {
   topBar();
 }
 
-// odak modu
+// focus mode
 let focusTimer = null;
 function focusMode() {
   const open = document.body.classList.toggle('focus-mode');
@@ -442,7 +442,7 @@ function focusMode() {
   const updateRow = () => { text.textContent = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`; };
   buttonEl.addEventListener('click', () => {
     running = !running;
-    buttonEl.textContent = running ? '⏸ Duraklat' : '▶ Continue';
+    buttonEl.textContent = running ? '⏸ Pause' : '▶ Continue';
     clearInterval(focusTimer);
     if (running) focusTimer = setInterval(() => {
       remaining--;
@@ -455,7 +455,7 @@ function focusMode() {
     h('button', { class: 'small-button', text: '✕', title: 'Exit focus mode (Esc)', onclick: () => focusMode() })));
 }
 
-// klavye
+// keyboard
 document.addEventListener('keydown', e => {
   const ctrl = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();

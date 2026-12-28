@@ -10,15 +10,15 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.ad }}
+    name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - ad: Windows
+          - label: Windows
             os: windows-latest
-          - ad: macOS
+          - label: macOS
             os: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,40 +30,40 @@ jobs:
           cache-dependency-path: requirements*.txt
 
       - name: Install dependencies
-        run: python -m pip install -r requirements-derleme.txt
+        run: python -m pip install -r requirements-build.txt
 
       - name: Read version
         shell: bash
-        run: echo "SURUM=$(python -c 'import app; print(app.__version__)')" >> "$GITHUB_ENV"
+        run: echo "VERSION=$(python -c 'import app; print(app.__version__)')" >> "$GITHUB_ENV"
 
-      - name: Duman testi (kaynak)
-        run: python paketleme/duman_testi.py
+      - name: Smoke test (source)
+        run: python installer/smoke_test.py
 
-      - name: Derle
-        run: python -m PyInstaller --noconfirm --clean paketleme/potion.spec
+      - name: Build
+        run: python -m PyInstaller --noconfirm --clean installer/potion.spec
 
-      - name: Duman testi ve paket (Windows)
+      - name: Smoke test and package (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          python paketleme/duman_testi.py dist/Potion.exe
-          mkdir -p cikti
-          cp dist/Potion.exe "cikti/Potion-${SURUM}-windows-x64.exe"
+          python installer/smoke_test.py dist/Potion.exe
+          mkdir -p output
+          cp dist/Potion.exe "output/Potion-${VERSION}-windows-x64.exe"
 
-      - name: Duman testi ve paket (macOS)
+      - name: Smoke test and package (macOS)
         if: runner.os == 'macOS'
         run: |
-          python paketleme/duman_testi.py dist/Potion.app/Contents/MacOS/Potion
-          mkdir -p cikti
-          ditto -c -k --keepParent dist/Potion.app "cikti/Potion-${SURUM}-macos-arm64.zip"
+          python installer/smoke_test.py dist/Potion.app/Contents/MacOS/Potion
+          mkdir -p output
+          ditto -c -k --keepParent dist/Potion.app "output/Potion-${VERSION}-macos-arm64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Potion-${{ matrix.ad }}
-          path: cikti/*
+          name: Potion-${{ matrix.label }}
+          path: output/*
           if-no-files-found: error
 
-  yayinla:
+  publish:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -73,14 +73,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: cikti
+          path: output
           merge-multiple: true
 
       - name: Upload to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" cikti/* \
+          gh release create "$GITHUB_REF_NAME" output/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Potion $GITHUB_REF_NAME" \
             --generate-notes

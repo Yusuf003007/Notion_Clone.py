@@ -38,7 +38,7 @@ export async function commentsPanel(holder, page, { newBlock, focusBlock } = {})
     const card = h('div', { class: 'discussion' + (t.cozuldu ? ' resolved' : '') + (t.blockId === focusBlock ? ' focused' : '') });
     if (t.blockId !== rootId) {
       card.append(h('div', { class: 'discussion-context', onclick: () => page.goToBlock(t.blockId) },
-        t.linkCtx ? `"${t.linkCtx}"` : rtText(B[t.blockId]?.properties?.title).slice(0, 90) || '(block)'));
+        t.context ? `"${t.context}"` : rtText(B[t.blockId]?.properties?.title).slice(0, 90) || '(block)'));
     }
     for (const y of t.comments) card.append(commentDraw(y, t, holder, page));
     card.append(h('div', { class: 'discussion-tool' },

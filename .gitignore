@@ -5,13 +5,13 @@ __pycache__/
 venv/
 env/
 
-# Derleme ciktisi
+# Build output
 build/
 dist/
-cikti/
+output/
 /*.spec
 
-# Calisma verisi: user notlari ve pencere profili
+# Runtime data: user notes and window profile
 *.db
 *.db-wal
 *.db-shm
@@ -21,7 +21,7 @@ webview/
 running.json
 pencere.json
 
-# Gizli bilgiler
+# Secrets
 .env
 .env.*
 *.pem
@@ -30,12 +30,12 @@ pencere.json
 *.p12
 *.cer
 
-# Yerel analiz ve notlar
+# Local analysis and notes
 analiz/
 *.node
 GUVENLIK_DENETIM.txt
 
-# Editor ve isletim sistemi
+# Editor and operating system
 .vscode/
 .idea/
 .claude/

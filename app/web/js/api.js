@@ -86,7 +86,7 @@ export function tx(operations) {
   if (!operations.length) return Promise.resolve();
   const is = chain.then(() => request('/transaction', { method: 'POST', body: { operations } }));
   chain = is.catch(() => {});
-  is.then(() => emit('saved'), e => emit('error', 'Kaydedilemedi: ' + e.message));
+  is.then(() => emit('saved'), e => emit('error', 'Could not save: ' + e.message));
   return is;
 }
 
@@ -137,5 +137,5 @@ export function pageName(id) {
   const b = B[id];
   if (b) return { title: titleText(b) || 'Untitled', icon: b.format && b.format.page_icon };
   const s = appState.pages.get(id);
-  return s ? { title: s.title, icon: s.icon } : { title: 'Bilinmeyen page', icon: null };
+  return s ? { title: s.title, icon: s.icon } : { title: 'Unknown page', icon: null };
 }

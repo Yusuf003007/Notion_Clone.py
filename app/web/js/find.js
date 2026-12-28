@@ -203,7 +203,7 @@ export function openFind(page, { replaceValue: replaceMode = false } = {}) {
     });
     const row2 = h('div', { class: 'find-row change-row' }, newItem,
       h('button', { class: 'find-button written', text: 'Replace', onclick: () => change(false) }),
-      h('button', { class: 'find-button written', text: 'All change', onclick: () => change(true) }));
+      h('button', { class: 'find-button written', text: 'Replace all', onclick: () => change(true) }));
     const checkboxEl = h('div', { class: 'find-bar' },
       h('div', { class: 'find-row' },
         h('button', { class: 'find-button open-close', text: '›', title: 'Replace (Ctrl+H)', onclick: () => openReplace(!checkboxEl.classList.contains('change')) }),
@@ -211,7 +211,7 @@ export function openFind(page, { replaceValue: replaceMode = false } = {}) {
         choice('Aa', 'Match case', 'buyukKucuk'),
         choice('ab', 'Whole word', 'word'),
         h('button', { class: 'find-button', text: '↑', title: 'Previous (Shift+Enter)', onclick: () => go(-1) }),
-        h('button', { class: 'find-button', text: '↓', title: 'Sonraki (Enter)', onclick: () => go(1) }),
+        h('button', { class: 'find-button', text: '↓', title: 'Next (Enter)', onclick: () => go(1) }),
         h('button', { class: 'find-button', text: '✕', title: 'Close (Esc)', onclick: findClose })),
       row2);
     const openReplace = openIt => {

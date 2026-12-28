@@ -289,7 +289,7 @@ def _who() -> tuple[str, str]:
     """(client tab identity, user name) — taken from the X-Client / X-User-Name headers."""
     caller = (request.headers.get("X-Client") or "")[:64]
     ad = unquote(request.headers.get("X-User-Name") or "").strip()[:40]
-    return caller, ad or "Ben"
+    return caller, ad or "Me"
 
 
 def _user_id() -> str:
@@ -369,10 +369,10 @@ def transaction_send():
             auto_ops, worker = automation.fire_automation(conn, body.get("operations"), _user_id())
             if auto_ops:
                 o = ops.apply(conn, auto_ops, user_id=automation.AUTOMATION_USER, description="automation")
-                _publish_change(conn, o.get("etkilenen", []), o.get("transaction_id"), ("automation", "Otomasyon"))
+                _publish_change(conn, o.get("etkilenen", []), o.get("transaction_id"), ("automation", "Automation"))
             if worker:
                 result["automation"] = worker
-                live.hub.publish({"type": "changed", "client": "automation", "who": "Otomasyon", "bloklar": [],
+                live.hub.publish({"type": "changed", "client": "automation", "who": "Automation", "bloklar": [],
                                       "pages": [], "collections": [], "view_list": [], "tree": False, "notification": True})
         except (ops.OperationError, sqlite3.Error) as e:
             result["automation_error"] = str(e)
@@ -382,7 +382,7 @@ def transaction_send():
 # live (real-time)
 @api.get("/live")
 def live_wait():
-    """Long poll: ?son=<seq>. Returns immediately on a new event, otherwise after ~20 s."""
+    """Long poll: ?last_time=<seq>. Returns immediately on a new event, otherwise after ~20 s."""
     try:
         last = int(request.args.get("last_time", "-1"))
     except ValueError:
@@ -544,7 +544,7 @@ def _op_summary(operations: list) -> str:
 
 
 def _rollup(conn, definition: dict, targets: list[str]):
-    """relation uzerinden toplama: count / sum / avg / min / max / show."""
+    """Rollup over a relation: count / sum / avg / min / max / show."""
     aggregate = definition.get("function", "count")
     if aggregate == "count":
         return float(len(targets))
@@ -1157,7 +1157,7 @@ def reaction(comment_id: str):
     return jsonify({"added": existing is None})
 
 
-# export aktarma
+# export
 
 def _markdown(conn, block_id: str, depth=0) -> str:
     b = conn.execute(
@@ -1179,7 +1179,7 @@ def _markdown(conn, block_id: str, depth=0) -> str:
         "callout": f"> {d['format'].get('page_icon', '')} {text}",
         "equation": f"$$\n{text}\n$$",
         "toggle": f"{indent_value}- {text}",
-        "alias": f"[↗ Pageya connection](potion://{(d['format'].get('alias_pointer') or {}).get('id', '')})",
+        "alias": f"[↗ Link to page](potion://{(d['format'].get('alias_pointer') or {}).get('id', '')})",
         "drawing": f"[Drawing: {len((d['format'].get('drawing') or {}).get('strokes', []))} lines]",
     }.get(type, text)
 
@@ -1215,7 +1215,7 @@ def temp_file_upload():
     data = content.encode("utf-8")
     if len(data) > TEMP_MAX:
         return jsonify({"error": "File is too large"}), 413
-    ad = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(body.get("name") or "export-aktarma.html")).strip(" .")[:100] or "export-aktarma.html"
+    ad = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(body.get("name") or "export.html")).strip(" .")[:100] or "export.html"
     if not ad.lower().endswith((".html", ".htm")):
         ad += ".html"
     keyword = db.new_id()
@@ -1237,7 +1237,7 @@ def temp_file_download(keyword: str):
         abort(404)
     from urllib.parse import quote
     return Response(record[2], mimetype="text/html; charset=utf-8",
-                    headers={"Content-Disposition": f"attachment; filename=\"export-aktarma.html\"; filename*=UTF-8''{quote(record[1])}",
+                    headers={"Content-Disposition": f"attachment; filename=\"export.html\"; filename*=UTF-8''{quote(record[1])}",
                              "X-Content-Type-Options": "nosniff"})
 
 
@@ -1649,7 +1649,7 @@ def _username(uid: str | None) -> str:
     if not uid or uid == USER:
         return "Me (this computer)"
     if uid == automation.AUTOMATION_USER:
-        return "⚡ Otomasyon"
+        return "⚡ Automation"
     if uid == "template-repeat":
         return "🔁 Recurring template"
     return uid[3:] if uid.startswith("ag:") else uid
@@ -1888,7 +1888,7 @@ def diagnostics_log():
     _403_if_not_local()
     import time as _t
     d = desktop.diagnostics(connection(), __version__)
-    rows = ["Potion - diagnostics raporu", ""]
+    rows = ["Potion - diagnostics report", ""]
     for k, v in d.items():
         if k != "daily":
             rows.append(f"{k}: {v}")
