@@ -30,7 +30,8 @@ export async function openChart({ merkezId: centerId = null, local: local = fals
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
   async function loadData() {
-    data = await request('/graph' + (settingsData.rows ? '?rows=1' : ''));
+    const r = await request('/graph' + (settingsData.rows ? '?rows=1' : ''));
+    data = { nodeItems: r.nodes || [], edgeItems: r.edges || [] };
     setup();
   }
 
