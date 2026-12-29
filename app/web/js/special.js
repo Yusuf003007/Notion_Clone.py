@@ -277,7 +277,7 @@ export const SHORTCUTS = [
   ['Ctrl+K / Ctrl+P', 'Search'], ['Ctrl+N', 'New page'], ['Ctrl+T', 'New tab'], ['Ctrl+W', 'Close tab'], ['Ctrl+Tab', 'Next tab'],
   ['Ctrl+[ / Ctrl+]', 'Back / forward'], ['Ctrl+Shift+U', 'Go to top page'], ['Ctrl+G', 'Graph view'], ['Ctrl+\\', 'Sidebar'],
   ['Ctrl+Shift+L', 'Dark theme'], ['Ctrl+Shift+F', 'Focus mode'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'],
-  ['/', 'Block menu'], ['@ ya da [[', 'Mention a page'], ['Ctrl+B / I / U / E', 'Bold / italic / underline / code'],
+  ['/', 'Block menu'], ['@ or [[', 'Mention a page or person'], ['Ctrl+B / I / U / E', 'Bold / italic / underline / code'],
   ['Ctrl+D', 'Duplicate block'], ['Tab / Shift+Tab', 'Indent'], ['Ctrl+Shift+↑↓', 'Move block'], ['Ctrl+Alt+0..9', 'Change block type'],
   ['Esc', 'Select block'], ['Ctrl+Enter', 'Check to-do / open toggle']];
 const MARKDOWN = [['#  ##  ###  ####', 'Title 1-4'], ['- * +', 'Bulleted list'], ['1.', 'Numbered list'], ['[]', 'To-do'],

@@ -2035,3 +2035,6 @@ html.dark .pomo-dial::before { background: #2a2338; }
 html.dark .welcome-combo kbd { background: #2e2b3d; color: #f0eefa; border-color: rgba(255, 255, 255, .18); }
 /* welcome page step numbers: dark theme colors (white circle with white number was invisible) */
 html.dark .welcome-step-num { background: #2e2b3d; color: #f0eefa; }
+
+/* the six quick-link icons must fit the default 260px sidebar (the last one was cut off) */
+#sidebar .sidebar-button:not(.tagged) { padding: 0 5px; }

@@ -2131,7 +2131,7 @@ export class Page {
     const reminders = [
       ['Reminder in 1 hour', dateKey(oneHourLater.getTime()), oneHourLater.toTimeString().slice(0, 5)],
       ['Tonight at 18:00', dayOfMonth(0), '18:00'],
-      ['Tomorrow 09:00\'da remind', dayOfMonth(1), '09:00'],
+      ['Reminder tomorrow at 09:00', dayOfMonth(1), '09:00'],
       ['Reminder next week at 09:00', dayOfMonth(7), '09:00'],
     ].filter(([label], i) => ruleQuery ? true : (!q ? i === 2 : containsText(label, q)));
     const items = [

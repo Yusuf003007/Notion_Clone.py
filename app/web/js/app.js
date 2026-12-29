@@ -151,14 +151,14 @@ function privacyBadge(v, b) {
   const badge = h('button', { class: 'privacy-badge', title: team ? `In team space ${team.name}` : shared ? 'Shared on the local network' : 'Only in your workspace',
     onclick: e => menu(e.currentTarget, [
       { title: 'Page location' },
-      { name: 'Special', icon: '🔒', selected: !team, inactive: !rootButton, click: () => edge.pageTeam(rootId, null) },
+      { name: 'Private', icon: '🔒', selected: !team, inactive: !rootButton, click: () => edge.pageTeam(rootId, null) },
       ...teams.map(x => ({ name: x.name, icon: x.icon || '🏠', selected: team?.id === x.id, inactive: !rootButton, click: () => edge.pageTeam(rootId, x.id) })),
       { name: 'New team area...', icon: '+', click: () => edge.teamCreate() },
       { splitter: true },
       { name: shared ? 'Sharing on · invite link' : 'Share on the local network...', icon: '👥', click: () => collaborationWindow() },
     ], { width: 250 }) },
   team ? h('span', { text: team.icon || '🏠' }) : h('span', { class: 'badge-svg', html: shared ? ICON.team : ICON.lockState }),
-  h('span', { text: team ? team.name : shared ? 'Shared' : 'Special' }),
+  h('span', { text: team ? team.name : shared ? 'Shared' : 'Private' }),
   h('span', { class: 'badge-svg ok', html: ICON.down }));
   return badge;
 }
@@ -240,7 +240,7 @@ function shareMenu(target) {
     { name: 'Copy link', icon: '🔗', click: () => copyToClipboard('potion://' + b.id) },
     { name: 'Work together on the local network...', icon: '👥', click: () => collaborationWindow() },
     { name: 'Copy as Markdown', icon: '📋', click: () => copyToClipboard('# ' + titleText(b) + '\n\n' + pageMarkdown(b.id)) },
-  ].filter(Boolean), { width: 260 });
+  ].filter(Boolean), { width: 300 });
 }
 
 function pageMenu(target) {

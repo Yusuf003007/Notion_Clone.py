@@ -22,8 +22,20 @@ export async function createPage(parentId = null, { ac: openIt = true, type = 'p
   await tx(r.ops);
   if (parentId) localStorage.setItem('open:' + parentId, '1');
   emit('tree', null);
-  if (openIt) emit('go', r.id);
+  if (openIt) { emit('go', r.id); if (!title && type === 'page') focusNewTitle(r.id); }
   return r.id;
+}
+
+// A new, untitled page starts with the cursor in its title (as after Ctrl+N in Notion).
+function focusNewTitle(id) {
+  let tries = 0;
+  const timer = setInterval(() => {
+    const el = document.querySelector('#page-holder .page-title');
+    if (el && location.hash.endsWith(id)) {
+      clearInterval(timer);
+      if (!el.textContent.trim() && el.isContentEditable) el.focus();
+    } else if (++tries > 40) clearInterval(timer);
+  }, 50);
 }
 
 export class Edge {
@@ -99,7 +111,7 @@ export class Edge {
     const teams = s.settings?.ekip_alanlari || [];
     const teamIds = new Set(teams.map(e => e.id));
     const custom = v.tree.filter(d => !d.team || !teamIds.has(d.team));
-    const specialSection = this.section('Special', custom.length ? custom.map(d => this.nodeEl(d, 0)) : [h('div', { class: 'tree-empty muted', style: { paddingLeft: '14px' }, text: 'No special pages' })], () => createPage(), 'Add special page');
+    const specialSection = this.section('Private', custom.length ? custom.map(d => this.nodeEl(d, 0)) : [h('div', { class: 'tree-empty muted', style: { paddingLeft: '14px' }, text: 'No private pages' })], () => createPage(), 'Add private page');
     this.teamDropBind(specialSection.firstChild, null);
     scrolling.append(specialSection);
     if (own.sections.team) {
@@ -205,7 +217,7 @@ export class Edge {
     B[id].format = { ...B[id].format, ekip_alani: teamId || undefined };
     await tx(ops);
     const e = this.teamList().find(x => x.id === teamId);
-    notify(e ? `Moved ${e.name} to team area` : 'Moved to Special pages');
+    notify(e ? `Moved ${e.name} to team area` : 'Moved to Private pages');
     emit('tree', null);
     emit('team-changed');
   }
@@ -245,7 +257,7 @@ export class Edge {
       { name: 'Add page', icon: '+', click: () => createPage(null, { team: e.id }) },
       { splitter: true },
       { name: 'Remove team area', icon: '🗑', danger: true, click: async () => {
-        if (!await confirmBtn(`Remove "${e.name}"? Pages inside are not deleted; they return to Special.`, { yes: 'Remove', danger: true })) return;
+        if (!await confirmBtn(`Remove "${e.name}"? Pages inside are not deleted; they return to Private.`, { yes: 'Remove', danger: true })) return;
         const ops = this.data.tree.filter(d => d.team === e.id).map(d => op.set('block', d.id, ['format', 'ekip_alani'], null));
         if (ops.length) await tx(ops);
         await this.teamsWrite(this.teamList().filter(x => x.id !== e.id));
@@ -345,7 +357,7 @@ export class Edge {
       { name: 'Duplicate', icon: '⧉', click: () => duplicatePage(d.id) },
       { name: 'Copy link', icon: '🔗', click: () => copyToClipboard('potion://' + d.id) },
       ...(this.data.tree.some(x => x.id === d.id) || B[d.id]?.parent_table !== 'space' ? [{ title: 'Move' },
-        { name: 'Special', icon: '🔒', selected: !d.team && this.data.tree.some(x => x.id === d.id), click: () => this.pageTeam(d.id, null) },
+        { name: 'Private', icon: '🔒', selected: !d.team && this.data.tree.some(x => x.id === d.id), click: () => this.pageTeam(d.id, null) },
         ...this.teamList().map(e => ({ name: e.name, icon: e.icon || '🏠', selected: d.team === e.id, click: () => this.pageTeam(d.id, e.id) }))] : []),
       { name: 'Download Markdown', icon: '⬇', click: () => download(`/api/export/${d.id}.md`) },
       { splitter: true },
@@ -383,7 +395,7 @@ export class Edge {
       mention: ['@', b => `${b.data.who || 'Someone'} mentioned you`],
       assign: ['👤', b => `${b.data.who || 'Someone'} added you to “${b.data.property || 'Person'}”`],
       reminder: ['⏰', () => 'Reminder'],
-      comment: ['💬', () => 'New comment'],
+      comment: ['💬', b => b.data.who ? `${b.data.who} commented` : 'New comment'],
       edit: ['✏️', b => `${b.data.who || 'Someone'} edited a page you follow`],
       automation: ['⚡', () => 'Automation'],
     };
@@ -422,7 +434,13 @@ export class Edge {
     const holder = h('div', { class: 'inbox' }, h('div', { class: 'menu-title', text: 'Inbox' }), barValue, pageBody);
     draw();
     const p = popover(target, holder, { width: 380, dirFlag: 'sag' });
-    if (list.some(b => !b.read)) { await request('/notification/read', { method: 'POST' }); this.data.unread = 0; }
+    if (list.some(b => !b.read)) {
+      await request('/notification/read', { method: 'POST' });
+      this.data.unread = 0;
+      // the counters next to the Inbox buttons are drawn once; clear them now that everything is read
+      document.querySelectorAll('.top-badge').forEach(x => x.remove());
+      this.el.querySelectorAll('.sidebar-item .badge.blue').forEach(x => x.closest('.sidebar-item')?.textContent.includes('Inbox') && x.remove());
+    }
   }
 
   resizer() {
@@ -664,7 +682,7 @@ export function importContent({ pageId } = {}) {
     await loadPageNames();
     let first = null;
     for (const d of fileList) {
-      const text = await d.text();
+      const text = (await d.text()).replace(/^\uFEFF/, '');   // CSV files saved by Excel start with a BOM
       const label = d.name.replace(/\.[^.]+$/, '');
       try {
         const target = pageId && fileList.length === 1 ? pageId : null;
@@ -672,7 +690,7 @@ export function importContent({ pageId } = {}) {
         first ||= id;
       } catch (e) { notify(`${d.name}: ${e.message}`, 'error'); }
     }
-    notify(`${fileList.length} files imported`);
+    notify(`${fileList.length} ${fileList.length === 1 ? 'file' : 'files'} imported`);
     emit('tree', null);
     if (first) emit('go', first);
   });
@@ -865,7 +883,10 @@ function desktopSettingsUi() {
       keyName(`${d.protocol_name}:// links in this app`, `Example: ${d.protocol_name}://<page-id> opens a page from the browser or another app.`, d.protokol, 'protokol'),
       h('p', { class: 'muted small-text', text: 'The app runs as a single instance: opening it again brings the existing window to the front.' }));
   };
-  request('/desktop').then(draw).catch(e => { holder.textContent = e.message; });
+  request('/desktop').then(draw).catch(e => {
+    // 403: a person connected over the network; desktop settings belong to the main computer
+    holder.textContent = /forbidden|403/i.test(e.message) ? 'Desktop settings can only be changed on the main computer.' : e.message;
+  });
   return holder;
 }
 
@@ -893,7 +914,7 @@ function meetingSetting() {
 
 export function diagnosticsSection() {
   const holder = h('div', { class: 'diagnostics muted small-text', text: 'Loading...' });
-  const duration = snValue => snValue < 60 ? snValue + ' sn' : snValue < 3600 ? Math.floor(snValue / 60) + ' dk' : Math.floor(snValue / 3600) + ' sa ' + Math.floor(snValue % 3600 / 60) + ' dk';
+  const duration = sec => sec < 60 ? sec + ' s' : sec < 3600 ? Math.floor(sec / 60) + ' min' : Math.floor(sec / 3600) + ' h ' + Math.floor(sec % 3600 / 60) + ' min';
   const draw = d => {
     holder.innerHTML = '';
     holder.classList.remove('muted');

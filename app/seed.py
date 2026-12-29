@@ -145,7 +145,7 @@ def _task_db(conn, block, space_id, an):
             {"id": "medium", "value": "Medium", "color": "yellow"},
             {"id": "high", "value": "High", "color": "red"}]},
         "due_date": {"name": "Due Date", "type": "date"},
-        "done_flag": {"name": "OK", "type": "checkbox"},
+        "done_flag": {"name": "Done", "type": "checkbox"},
         "urgency": {"name": "Urgency", "type": "formula",
                  "formula": "if(prop(\"Priority\") == \"High\", \"High\", \"Normal\")"},
     }

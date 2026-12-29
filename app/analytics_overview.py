@@ -12,6 +12,8 @@ DAILY_DAYS = 30
 WEEKLY_WEEKS = 8
 PAGE_TYPES = ("page", "collection_view_page")
 DONE_PROPERTY_NAME = "Done"          # a checkbox with this name marks a task as finished
+# Workspaces created by 1.1.4 and earlier named the sample Task Tracker's checkbox "OK".
+DONE_PROPERTY_NAMES = {DONE_PROPERTY_NAME.casefold(), "ok"}
 
 
 def _day_key(ms: int) -> str:
@@ -50,7 +52,7 @@ def _done_property_ids(conn: sqlite3.Connection) -> list[tuple[str, str]]:
         except (ValueError, TypeError):
             continue
         for short, definition in schema.items():
-            if isinstance(definition, dict) and definition.get("name") == DONE_PROPERTY_NAME \
+            if isinstance(definition, dict) and str(definition.get("name") or "").strip().casefold() in DONE_PROPERTY_NAMES \
                     and definition.get("type") == "checkbox":
                 found.append((row["id"], short))
                 break
