@@ -132,7 +132,16 @@ export function menu(target, items, { filter = false, filterMetni: filterText = 
       shown.push({ o, row });
     }
     if (!shown.length) list.append(h('div', { class: 'menu-empty', text: 'No results' }));
-    markAs(0);
+    markAs(step(-1, 1));   // start on the first item that can be chosen ("No matching page" rows are skipped)
+  }
+  // Next selectable index from `from` in direction `dir` (wrapping); stays put if every row is inactive.
+  function step(from, dir) {
+    const n = shown.length;
+    for (let k = 1; k <= n; k++) {
+      const i = ((from + dir * k) % n + n) % n;
+      if (!shown[i].o.inactive) return i;
+    }
+    return Math.max(0, from);
   }
   function markAs(i) {
     choice = Math.max(0, Math.min(i, shown.length - 1));
@@ -154,8 +163,8 @@ export function menu(target, items, { filter = false, filterMetni: filterText = 
   }
   draw(filterText);
   const keyPress = e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); markAs((choice + 1) % Math.max(1, shown.length)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); markAs((choice - 1 + shown.length) % Math.max(1, shown.length)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (shown.length) markAs(step(choice, 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (shown.length) markAs(step(choice, -1)); }
     else if (e.key === 'Enter') { e.preventDefault(); run(choice); }
     else if (e.key === 'ArrowRight' && shown[choice] && shown[choice].o.alt) { e.preventDefault(); run(choice); }
   };

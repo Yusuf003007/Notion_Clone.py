@@ -400,6 +400,10 @@ def presence_report():
     if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", caller):
         return jsonify({"error": "Invalid client ID"}), 400
     clean = lambda x, n: (str(x)[:n] if x else None)
+    if _local_request() and clean(d.get("name"), 40):
+        # Keep the owner's display name current, so "@Name" from network users reaches this computer
+        # right after a rename (not only after the @ menu is opened here).
+        notification.local_name_save(connection(), clean(d.get("name"), 40))
     live.hub.presence_update(caller, {
         "name": clean(d.get("name"), 40) or "Untitled", "color": clean(d.get("color"), 16),
         "page": clean(d.get("page"), 64), "block": clean(d.get("block"), 64),
@@ -1193,9 +1197,21 @@ def _markdown(conn, block_id: str, depth=0) -> str:
 
 @api.get("/export/<block_id>.md")
 def export_md(block_id: str):
-    content = _markdown(connection(), block_id)
+    conn = connection()
+    content = _markdown(conn, block_id)
+    title = notification.page_title(conn, block_id)
     return Response(content, mimetype="text/markdown; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="{block_id}.md"'})
+                    headers={"Content-Disposition": _attachment(title, block_id, ".md")})
+
+
+def _attachment(title: str | None, fallback: str, extension: str) -> str:
+    """Content-Disposition for a download named after a page or database title.
+    The ASCII filename is a fallback for old clients; filename* carries the real (UTF-8) name."""
+    from urllib.parse import quote
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "").strip(" .")[:120] or fallback
+    ascii_name = re.sub(r"[^A-Za-z0-9 ._-]+", "_", name).strip() or fallback
+    return (f'attachment; filename="{ascii_name}{extension}"; '
+            f"filename*=UTF-8''{quote(name + extension)}")
 
 
 # Short-lived download store for files generated on the client (HTML export).
@@ -1285,11 +1301,16 @@ def export_csv(collection_id: str):
     output_value = io.StringIO()
     writer_obj = csv.writer(output_value)
     writer_obj.writerow([t.get("name", k) for k, t in sorted_flag])
+    # Select, multi-select and status cells store option ids; the file should show the option names.
+    labels = {k: {str(o.get("id")): o.get("value") for o in (t.get("options") or []) if isinstance(o, dict)}
+              for k, t in sorted_flag if isinstance(t, dict)}
 
     for row in _collection_rows(conn, column, table_schema):
         cells = []
         for k, _t in sorted_flag:
             v = row["values"].get(k)
+            if labels.get(k):
+                v = [labels[k].get(str(x), x) for x in v] if isinstance(v, list) else labels[k].get(str(v), v)
             if isinstance(v, list):
                 cells.append(", ".join(map(str, v)))
             elif isinstance(v, float) and v.is_integer():
@@ -1297,8 +1318,9 @@ def export_csv(collection_id: str):
             else:
                 cells.append("" if v is None else str(v))
         writer_obj.writerow(cells)
-    return Response(output_value.getvalue(), mimetype="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="{collection_id}.csv"'})
+    # The UTF-8 BOM lets Excel on Windows read Turkish characters (ğ, ş, İ...) correctly.
+    return Response("\ufeff" + output_value.getvalue(), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": _attachment(column["name"], collection_id, ".csv")})
 
 
 
@@ -1375,7 +1397,7 @@ def person_list():
     if _local_request():
         notification.local_name_save(conn, _who()[1])
     online = [v.get("name") for v in live.hub.assets()]
-    return jsonify(notification.people(conn, online))
+    return jsonify(notification.people(conn, online, me=_user_id()))
 
 
 # file

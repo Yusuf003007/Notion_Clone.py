@@ -544,21 +544,42 @@ def _mirror_schema(conn, collection_id: str) -> None:
 
 
 def _comment_notifications(conn, operations, user_id) -> None:
-    """Adds a notification to the inbox when a new comment is created."""
+    """Adds inbox notifications when a new comment is created.
+
+    Recipients are the page's creator, its followers and everyone who already commented in the
+    same discussion; the comment's author is never notified. People written as "@Name" in the
+    comment text get a "mention" notification instead of a plain "comment" one.
+    """
+    author = user_id or ""
+    who = notification.person_name(conn, author)
     for op in operations:
         p = op.get("pointer") or {}
         if p.get("table") != "comment" or op.get("command") != "set" or op.get("path"):
             continue
         args = op.get("args") or {}
         text = "".join(x[0] for x in args.get("text") or []
-                        if isinstance(x, list) and x and isinstance(x[0], str))
+                       if isinstance(x, list) and x and isinstance(x[0], str))
         disc = conn.execute("SELECT parent_id, space_id FROM discussion WHERE id = ?",
                             (args.get("parent_id"),)).fetchone()
         if disc is None:
             continue
-        conn.execute(
-            "INSERT INTO notification(id, space_id, user_id, type, payload, created_time)"
-            " VALUES(?,?,?,?,?,?)",
-            (db.new_id(), disc["space_id"], user_id or "", "comment",
-             json.dumps({"block_id": disc["parent_id"], "text": text[:200]},
-                        ensure_ascii=False), db.now()))
+        page = notification.find_page(conn, disc["parent_id"]) or disc["parent_id"]
+        data = {"block_id": disc["parent_id"], "page_id": page, "who": who,
+                "page": notification.page_title(conn, page), "text": text[:200]}
+
+        mentioned = notification.mentioned_in_text(conn, text)
+        recipients = set()
+        row = conn.execute("SELECT created_by_id FROM block WHERE id = ?", (page,)).fetchone()
+        if row and row["created_by_id"] and (row["created_by_id"] == notification.LOCAL
+                                             or row["created_by_id"].startswith("ag:")):
+            recipients.add(row["created_by_id"])
+        recipients.update(r["user_id"] for r in conn.execute(
+            "SELECT user_id FROM follow WHERE block_id = ?", (page,)).fetchall())
+        recipients.update(r["created_by_id"] for r in conn.execute(
+            "SELECT created_by_id FROM comment WHERE parent_id = ? AND alive = 1",
+            (args.get("parent_id"),)).fetchall() if r["created_by_id"])
+
+        for uid in mentioned - {author}:
+            notification.add(conn, disc["space_id"], uid, "mention", data)
+        for uid in recipients - mentioned - {author}:
+            notification.add(conn, disc["space_id"], uid, "comment", data)

@@ -77,7 +77,8 @@ def local_name(conn) -> str:
 
 def local_name_save(conn, ad: str) -> None:
     ad = (ad or "").strip()[:40]
-    if ad and ad != local_name(conn):
+    # "Me" is only the default of a window that has no name yet; it must not overwrite a real name.
+    if ad and ad != "Me" and ad != local_name(conn):
         with conn:
             conn.execute("INSERT OR REPLACE INTO key_value_store(key, value)"
                          " VALUES('yerel_kullanici_adi', ?)", (ad,))
@@ -95,7 +96,7 @@ def person_name(conn, user_id_value: str | None) -> str:
     return {"automation": "Automation", "template-repeat": "Recurring template"}.get(user_id_value, user_id_value)
 
 
-def people(conn, online: list[str] = ()) -> list[dict]:
+def people(conn, online: list[str] = (), me: str = LOCAL) -> list[dict]:
     """People who can be mentioned: the owner of this computer, network users,
     and names stored in person properties."""
 
@@ -122,7 +123,8 @@ def people(conn, online: list[str] = ()) -> list[dict]:
             for ad in (raw_value if isinstance(raw_value, list) else [raw_value]):
                 if isinstance(ad, str) and ad.strip():
                     names.setdefault(identity(conn, ad.strip()), ad.strip())
-    return [{"id": k, "name": v, "ben": k == LOCAL} for k, v in names.items()]
+    # "ben" marks the requesting person ("You" in the menu): the local window or a network user.
+    return [{"id": k, "name": v, "ben": k == me} for k, v in names.items()]
 
 
 # Helpers
@@ -149,6 +151,35 @@ def _title(conn, block_id: str | None) -> str:
         return ""
     r = conn.execute("SELECT properties FROM block WHERE id = ?", (block_id,)).fetchone()
     return plain_text(_json(r["properties"], {})) if r else ""
+
+
+def page_title(conn, block_id: str | None) -> str:
+    """Plain-text title of a page (used in notification payloads)."""
+    return _title(conn, block_id)
+
+
+def mentioned_in_text(conn, text: str) -> set[str]:
+    """User ids of people written as "@Name" in plain text (comments have no mention chips).
+
+    Longer names are matched first, so "@Ali Veli" is not also counted as "@Ali"."""
+    found: set[str] = set()
+    if "@" not in (text or ""):
+        return found
+    rest = text.casefold()
+    for person in sorted(people(conn), key=lambda k: -len(k["name"])):
+        name = (person["name"] or "").strip()
+        if not name:
+            continue
+        needle = "@" + name.casefold()
+        i = rest.find(needle)
+        while i != -1:
+            after = rest[i + len(needle): i + len(needle) + 1]
+            if not after or not (after.isalnum() or after == "_"):
+                found.add(person["id"])
+                rest = rest[:i] + " " * len(needle) + rest[i + len(needle):]
+                break
+            i = rest.find(needle, i + 1)
+    return found
 
 
 def _schema(conn, row) -> str | None:
